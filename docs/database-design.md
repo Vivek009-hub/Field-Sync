@@ -1,8 +1,6 @@
 # FieldSync — Database Design
 
-> **Phase 0 Design Document (Design Only)** — Defines the conceptual PostgreSQL schema, relationships, versioning, tombstones, and transactional guarantees. **No SQL migrations or tables are created in Phase 0.**
->
-> **Migration Phasing:** Phase 1 will create minimal core migrations (`users`, `jobs`, `job_assignments`, `audit_logs`); Phase 2 will extend the schema (`job_checklist_items`, `notes`, `operations`, `conflicts`, `attachments`, `change_feed`, `field_history`).
+> **Phase 2 Implemented** — Core Phase 1 and Extended Phase 2 tables are now implemented via [001_phase1_core.sql](../server/migrations/001_phase1_core.sql) and [002_phase2_extended.sql](../server/migrations/002_phase2_extended.sql). Sync HTTP endpoints (`POST /api/sync`, `GET /api/sync/changes`) remain deferred to Phase 5.
 
 ---
 
@@ -42,6 +40,7 @@ erDiagram
         varchar title
         text description
         varchar equipment_id
+        varchar equipment_name
         varchar location
         varchar priority
         varchar status
@@ -86,7 +85,6 @@ erDiagram
         uuid client_note_id UK
         integer version
         timestamptz created_at
-        timestamptz updated_at
         timestamptz deleted_at
     }
 
@@ -98,8 +96,10 @@ erDiagram
         integer schema_version
         varchar entity_type
         uuid entity_id
+        uuid job_id FK
         varchar operation_type
         jsonb payload
+        varchar payload_hash
         integer base_version
         integer result_version
         uuid predecessor_operation_id
@@ -113,11 +113,13 @@ erDiagram
         uuid id PK
         varchar entity_type
         uuid entity_id
+        uuid job_id FK
         uuid operation_id FK
         integer server_version
         integer incoming_version
         varchar conflict_type
         varchar field_name
+        text reason
         jsonb base_data
         jsonb server_data
         jsonb incoming_data
@@ -157,14 +159,22 @@ erDiagram
         timestamptz created_at
     }
 
+    SYNC_CURSOR_STATE {
+        integer id PK
+        bigint last_seq
+        bigint min_retained_seq
+        timestamptz updated_at
+    }
+
     CHANGE_FEED {
         bigint seq PK
         varchar entity_type
         uuid entity_id
-        uuid job_id
+        uuid job_id FK
         varchar change_type
         integer new_version
-        uuid source_operation_id
+        uuid target_user_id FK
+        uuid source_operation_id FK
         timestamptz committed_at
     }
 
@@ -262,11 +272,12 @@ Immutable append-only trace of important state changes, sync operations, and con
 - **Fields:** `entity_type`, `entity_id`, `action` (`JOB_CREATED`, `OP_APPLIED`, `OP_CONFLICTED`, `CONFLICT_RESOLVED`, `JOB_SOFT_DELETED`, `WORKER_ASSIGNED`, etc.), `old_data` (`JSONB`), `new_data` (`JSONB`), `created_at`.
 - **Retention:** Append-only; no `UPDATE` or `DELETE` paths exposed in repositories.
 
-### 2.10 `change_feed` (Phase 2 / Pull Sync in Phase 5)
-Append-only commit-ordered feed powering bidirectional pull synchronization (`GET /api/sync/changes?cursor=...`).
-- **PK:** `seq` (`BIGSERIAL` / `GENERATED ALWAYS AS IDENTITY`)
-- **Fields:** `entity_type`, `entity_id`, `job_id` (root job ID for efficient worker-assignment filtering), `change_type` (`UPSERT` | `TOMBSTONE` | `ASSIGNMENT_REVOKED`), `new_version`, `source_operation_id`, `committed_at`.
-- **Commit-safe cursor caveat:** In PostgreSQL, `SERIAL`/`IDENTITY` values are allocated *before* transaction commit, so an earlier sequence number from a slower concurrent transaction can commit *after* a higher sequence number from a faster transaction. Pull queries must use a commit-safe watermark (e.g., `pg_snapshot_xmin(pg_current_snapshot())` via stored `xid8` transaction ID, advisory serialization, or keeping cursor advancement bounded below active open write transactions) so no committed change is ever skipped between cursors. Exact implementation strategy is finalized in Phase 2/5.
+### 2.10 `sync_cursor_state` & `change_feed` (Phase 2 / Pull Sync in Phase 5)
+Commit-ordered change feed powering bidirectional pull synchronization (`GET /api/sync/changes?cursor=...`).
+- **Why naive sequence allocation fails:** PostgreSQL `SERIAL`/`IDENTITY` `nextval()` increments *outside* MVCC transaction isolation. If TX-A allocates `seq = 101` and pauses before `COMMIT` while TX-B allocates `seq = 102` and commits first, a reader polling `seq > 100` sees `102`, advances its cursor to `102`, and permanently misses `101` when TX-A commits later.
+- **MVP commit-safe mechanism:** Single-row `sync_cursor_state (id = 1)` incremented via `UPDATE sync_cursor_state SET last_seq = last_seq + 1 ... RETURNING last_seq` inside the mutation transaction (after entity row locks, right before `COMMIT`). PostgreSQL's row lock serializes commit order so no sequence gap can ever be exposed.
+- **Access revocation:** Unassigning a worker or soft-deleting an assigned job emits `change_type = 'ACCESS_REVOKED'` with `target_user_id = revokedWorkerId` so the worker's pull feed removes local cache access without leaking inaccessible job snapshots.
+- **Retention & rebootstrap:** `sync_cursor_state.min_retained_seq` tracks the oldest retained `change_feed.seq`. If a client polls with `cursor < min_retained_seq`, `changeFeedRepo.readSinceCursor` returns `requiresRebootstrap: true`, instructing the client to reconcile against a fresh authorized snapshot while preserving pending unacknowledged local operations.
 
 ### 2.11 `field_history` (Phase 2 / Safe Merges in Phase 6)
 Records per-field transitions (`from_version -> to_version`) on jobs and child entities so Phase 6 can verify whether a stale operation (`base_version = 4`, current `version = 6`) touched a field that remained untouched in versions `5` and `6` (enabling safe non-overlapping merges without guessing).
@@ -315,8 +326,19 @@ Each incoming operation must be processed inside a **PostgreSQL ACID transaction
 
 ---
 
-## 5. Open Decisions
+## 5. Retention Policy & Migration Rollback Strategy
 
-1. **Checklist & Notes Versioning Granularity:** Confirm whether `UPDATE_NOTES` creates immutable append rows in `notes` (recommended for concurrency) or edits a `notes` row with its own `version`.
-2. **Commit-Safe Change Feed Mechanism:** Choose between storing PostgreSQL `xid8` transaction ID (`pg_current_xact_id()`) alongside `seq` on `change_feed` vs. short-lived advisory lock during `change_feed` insert in Phase 2/5.
-3. **Retention Window for `operations` & `change_feed`:** Decide whether `operations` and `change_feed` are retained indefinitely for MVP (recommended for simplicity and auditability) or pruned after N days (requiring full-bootstrap fallback for stale clients).
+- **Retention Policies:**
+  - `audit_logs` & `conflicts`: Retained indefinitely (append-only / resolved status preserved).
+  - `jobs`, `job_checklist_items`, `notes` tombstones (`deleted_at IS NOT NULL`): Retained at least as long as the `change_feed` window (recommended indefinitely for audit/sync correctness).
+  - `operations`: Retained indefinitely in MVP (or pruned only beyond 90 days for unreferenced receipts via `operationRepo.pruneReceiptsBefore`).
+  - `change_feed`: Pruned via `changeFeedRepo.advanceRetentionFloor`, which advances `sync_cursor_state.min_retained_seq` so stale clients trigger `requiresRebootstrap: true`.
+- **Migration & Rollback Strategy:**
+  - Production environments use **forward-fix SQL migrations** (`001_phase1_core.sql`, `002_phase2_extended.sql`, ...).
+  - For local development/test recovery only, `server/migrations/rollback/002_phase2_extended_down.sql` cleanly drops Phase 2 tables while leaving Phase 1 tables intact.
+
+## 6. Open Decisions
+
+1. **Checklist & Notes Versioning Granularity (Resolved in Phase 2):** `notes` is strictly append-only (`client_note_id` deduplication, `version = 1`), while `job_checklist_items` carries independent per-item `version` integers.
+2. **Commit-Safe Change Feed Mechanism (Resolved in Phase 2):** Implemented via transactional serialized counter `sync_cursor_state (id = 1)`.
+3. **Retention Window for `operations` & `change_feed`:** Confirm exact retention duration (e.g., 30 days for `change_feed`, 90+ days for `operations`) before production deployment in Phase 9.

@@ -2,7 +2,7 @@
 
 **Offline-first field operations platform for equipment inspection and maintenance jobs, engineered around durable local persistence, idempotent synchronization, version-based concurrency control, and explicit conflict resolution.**
 
-> **Current Status:** Phase 1 Complete — Backend Foundation & Core API (`server/` implemented and verified against local PostgreSQL; frontend and sync engine deferred to later phases).
+> **Current Status:** Phase 2 Complete — Extended Database Schema, Domain Services, Versioning, Field History & Commit-Safe Change Feed implemented and verified against PostgreSQL 17 (`client/` frontend and Phase 5 sync endpoints deferred to later phases).
 
 ---
 
@@ -71,7 +71,7 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 | :--- | :--- | :--- |
 | **Phase 0** | Project foundation, architecture, data model, sync & conflict specs, repo scaffold | **Completed** |
 | **Phase 1** | Backend foundation, minimal SQL migrations, auth, RBAC, core job API | **Completed** |
-| **Phase 2** | Extended schema (`job_assignments`, `notes`, `change_feed`), versioning, audit logging | Planned |
+| **Phase 2** | Extended schema (`job_assignments`, `notes`, `change_feed`), versioning, audit logging | **Completed** |
 | **Phase 3** | React PWA shell, IndexedDB local persistence, offline job viewing & local edits | Planned |
 | **Phase 4** | Persistent operation queue, atomic local writes, immutable sent payloads, multi-tab lock | Planned |
 | **Phase 5** | Bidirectional sync engine (push/pull), transactional idempotency, conservative conflicts, backoff | Planned |

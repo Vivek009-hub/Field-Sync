@@ -8,6 +8,8 @@ import { createLoginRateLimiter } from './middleware/rateLimit.js';
 import { requestIdMiddleware, requestLoggerMiddleware } from './middleware/requestId.js';
 import { createAssignmentRepository } from './repositories/assignmentRepo.js';
 import { createAuditRepository } from './repositories/auditRepo.js';
+import { createChangeFeedRepository } from './repositories/changeFeedRepo.js';
+import { createFieldHistoryRepository } from './repositories/fieldHistoryRepo.js';
 import { createJobRepository } from './repositories/jobRepo.js';
 import { createUserRepository } from './repositories/userRepo.js';
 import { createAuthRouter } from './routes/authRoutes.js';
@@ -25,12 +27,14 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
   const jobRepo = overrides.jobRepo ?? createJobRepository(pool);
   const assignmentRepo = overrides.assignmentRepo ?? createAssignmentRepository(pool);
   const auditRepo = overrides.auditRepo ?? createAuditRepository(pool);
+  const fieldHistoryRepo = overrides.fieldHistoryRepo ?? createFieldHistoryRepository(pool);
+  const changeFeedRepo = overrides.changeFeedRepo ?? createChangeFeedRepository(pool);
 
   const authService =
     overrides.authService ?? createAuthService({ pool, config, userRepo, auditRepo });
   const jobService =
     overrides.jobService ??
-    createJobService({ pool, jobRepo, assignmentRepo, userRepo, auditRepo });
+    createJobService({ pool, jobRepo, assignmentRepo, userRepo, auditRepo, fieldHistoryRepo, changeFeedRepo });
 
   const requireAuth = createAuthMiddleware({ config, userRepo });
   const loginRateLimiter = overrides.loginRateLimiter ?? createLoginRateLimiter(config);

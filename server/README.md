@@ -1,7 +1,7 @@
 # FieldSync Server (`server/`)
 
-> **Status: Phase 1 Implemented** — Express.js REST API, PostgreSQL minimal core schema (`users`, `jobs`, `job_assignments`, `audit_logs`), HttpOnly JWT + CSRF authentication, RBAC + assignment isolation, optimistic versioning, soft deletion, and Supertest integration suite.
-> **Deferred:** Phase 2 extended tables, Phase 5 sync endpoints, Phase 6 conflict resolution, and Phase 7 attachments are not implemented yet.
+> **Status: Phase 2 Implemented** — Express.js REST API, Phase 1 + Phase 2 PostgreSQL schema (`users`, `jobs`, `job_assignments`, `job_checklist_items`, `notes`, `operations`, `conflicts`, `attachments`, `audit_logs`, `field_history`, `sync_cursor_state`, `change_feed`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history, soft-delete tombstones, and Supertest/Vitest PostgreSQL integration suites.
+> **Deferred:** Phase 5 sync HTTP endpoints, Phase 6 conflict resolution UI/API, and Phase 7 attachment upload endpoints are not implemented yet.
 
 ---
 
@@ -28,21 +28,26 @@ Run from `server/`:
 # Install dependencies
 npm install
 
-# Run Phase 1 SQL migrations on development DB
+# Run Phase 1 & Phase 2 SQL migrations on development DB
 npm run migrate
 
-# Run Phase 1 SQL migrations on isolated test DB
+# Run Phase 1 & Phase 2 SQL migrations on isolated test DB
 npm run migrate:test
 
-# Seed development accounts + sample job (refuses to run outside NODE_ENV=development)
+# Seed development accounts + sample job, checklist items & note (NODE_ENV=development only)
 npm run seed
 
-# Run Supertest integration tests against TEST_DATABASE_URL
+# Run Phase 1 & Phase 2 integration tests against TEST_DATABASE_URL
 npm test
 
 # Start HTTP server
 npm start
 ```
+
+## Rollback Strategy
+
+- **Production / Shared Environments:** Use **forward-fix migrations** (`003_...sql`) so audit logs, operation receipts, and history are never destructively dropped.
+- **Local Dev / Test Only:** A non-production down script exists at `migrations/rollback/002_phase2_extended_down.sql` to revert Phase 2 tables while leaving Phase 1 tables intact.
 
 ## Seeded Development Accounts (`NODE_ENV=development` only)
 

@@ -1,4 +1,6 @@
 import { withTransaction } from '../db/pool.js';
+import { createChangeFeedRepository } from '../repositories/changeFeedRepo.js';
+import { createFieldHistoryRepository } from '../repositories/fieldHistoryRepo.js';
 import {
   ConflictError,
   ForbiddenError,
@@ -8,6 +10,20 @@ import {
 } from '../utils/errors.js';
 
 const WORKER_UPDATABLE_FIELDS = new Set(['status', 'expectedVersion']);
+const TRACKED_JOB_FIELDS = [
+  'title',
+  'description',
+  'equipmentId',
+  'equipmentName',
+  'location',
+  'priority',
+  'status',
+  'dueDate',
+];
+
+function serializeFieldValue(val) {
+  return val instanceof Date ? val.toISOString() : val;
+}
 
 export function validateStatusTransition({ currentStatus, nextStatus, actorRole }) {
   if (!nextStatus || nextStatus === currentStatus) {
@@ -45,7 +61,15 @@ export function validateStatusTransition({ currentStatus, nextStatus, actorRole 
   );
 }
 
-export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, auditRepo }) {
+export function createJobService({
+  pool,
+  jobRepo,
+  assignmentRepo,
+  userRepo,
+  auditRepo,
+  fieldHistoryRepo = createFieldHistoryRepository(pool),
+  changeFeedRepo = createChangeFeedRepository(pool),
+}) {
   return {
     async listJobs(actor, filters) {
       const assignedUserId = actor.role === 'FIELD_WORKER' ? actor.id : null;
@@ -85,11 +109,38 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
             title: input.title,
             description: input.description,
             equipmentId: input.equipmentId,
+            equipmentName: input.equipmentName ?? null,
             location: input.location,
             priority: input.priority,
             dueDate: input.dueDate,
             createdBy: actor.id,
           },
+          client
+        );
+
+        await fieldHistoryRepo.recordFieldChanges(
+          [
+            {
+              entityType: 'job',
+              entityId: created.id,
+              fieldName: 'status',
+              fromVersion: 0,
+              toVersion: created.version,
+              oldValue: null,
+              newValue: created.status,
+              changedBy: actor.id,
+            },
+            {
+              entityType: 'job',
+              entityId: created.id,
+              fieldName: 'priority',
+              fromVersion: 0,
+              toVersion: created.version,
+              oldValue: null,
+              newValue: created.priority,
+              changedBy: actor.id,
+            },
+          ],
           client
         );
 
@@ -103,10 +154,22 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
             newData: {
               title: created.title,
               equipmentId: created.equipmentId,
+              equipmentName: created.equipmentName,
               priority: created.priority,
               status: created.status,
               version: created.version,
             },
+          },
+          client
+        );
+
+        await changeFeedRepo.appendEvent(
+          {
+            entityType: 'job',
+            entityId: created.id,
+            jobId: created.id,
+            changeType: 'UPSERT',
+            newVersion: created.version,
           },
           client
         );
@@ -118,9 +181,9 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
     /**
      * Shared domain mutation entry point for job updates.
      * Phase 5 sync engine will delegate here inside transactions to guarantee
-     * identical RBAC, assignment, transition, version, and audit rules.
+     * identical RBAC, assignment, transition, version, field history, audit, and feed rules.
      */
-    async updateJobTx(client, actor, jobId, input) {
+    async updateJobTx(client, actor, jobId, input, operationId = null) {
       const current = await jobRepo.findByIdForUpdate(jobId, client);
       if (!current) {
         throw new NotFoundError('Job not found.', 'JOB_NOT_FOUND');
@@ -163,6 +226,7 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
         title: input.title ?? current.title,
         description: input.description ?? current.description,
         equipmentId: input.equipmentId ?? current.equipmentId,
+        equipmentName: input.equipmentName !== undefined ? input.equipmentName : current.equipmentName,
         location: input.location ?? current.location,
         priority: input.priority ?? current.priority,
         status: nextStatus,
@@ -177,16 +241,39 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
       const assignees = await assignmentRepo.listActiveByJobId(jobId, client);
       updated.assignees = assignees;
 
+      const fieldChanges = [];
+      for (const fieldName of TRACKED_JOB_FIELDS) {
+        const oldVal = serializeFieldValue(current[fieldName]);
+        const newVal = serializeFieldValue(updated[fieldName]);
+        if (oldVal !== newVal) {
+          fieldChanges.push({
+            entityType: 'job',
+            entityId: jobId,
+            fieldName,
+            fromVersion: current.version,
+            toVersion: updated.version,
+            oldValue: oldVal,
+            newValue: newVal,
+            changedBy: actor.id,
+            operationId,
+          });
+        }
+      }
+
+      await fieldHistoryRepo.recordFieldChanges(fieldChanges, client);
+
       await auditRepo.insert(
         {
           userId: actor.id,
           entityType: 'job',
           entityId: jobId,
+          operationId,
           action: 'JOB_UPDATED',
           oldData: {
             title: current.title,
             description: current.description,
             equipmentId: current.equipmentId,
+            equipmentName: current.equipmentName,
             location: current.location,
             priority: current.priority,
             status: current.status,
@@ -197,12 +284,25 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
             title: updated.title,
             description: updated.description,
             equipmentId: updated.equipmentId,
+            equipmentName: updated.equipmentName,
             location: updated.location,
             priority: updated.priority,
             status: updated.status,
             dueDate: updated.dueDate,
             version: updated.version,
           },
+        },
+        client
+      );
+
+      await changeFeedRepo.appendEvent(
+        {
+          entityType: 'job',
+          entityId: jobId,
+          jobId,
+          changeType: 'UPSERT',
+          newVersion: updated.version,
+          sourceOperationId: operationId,
         },
         client
       );
@@ -214,7 +314,7 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
       return withTransaction(pool, (client) => this.updateJobTx(client, actor, jobId, input));
     },
 
-    async assignJob(actor, jobId, { expectedVersion, assigneeIds }) {
+    async assignJob(actor, jobId, { expectedVersion, assigneeIds }, operationId = null) {
       if (actor.role !== 'ADMIN' && actor.role !== 'SUPERVISOR') {
         throw new ForbiddenError('Only supervisors or administrators may assign workers.');
       }
@@ -266,6 +366,7 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
         }
 
         const previousAssignees = await assignmentRepo.listActiveByJobId(jobId, client);
+        const prevIds = previousAssignees.map((a) => a.userId);
         const nextAssignees = await assignmentRepo.replaceActiveAssignments(
           jobId,
           uniqueAssigneeIds,
@@ -280,6 +381,7 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
             title: current.title,
             description: current.description,
             equipmentId: current.equipmentId,
+            equipmentName: current.equipmentName,
             location: current.location,
             priority: current.priority,
             status: nextStatus,
@@ -294,16 +396,45 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
 
         updated.assignees = nextAssignees;
 
+        const historyEntries = [
+          {
+            entityType: 'job',
+            entityId: jobId,
+            fieldName: 'assignees',
+            fromVersion: current.version,
+            toVersion: updated.version,
+            oldValue: prevIds,
+            newValue: uniqueAssigneeIds,
+            changedBy: actor.id,
+            operationId,
+          },
+        ];
+        if (current.status !== updated.status) {
+          historyEntries.push({
+            entityType: 'job',
+            entityId: jobId,
+            fieldName: 'status',
+            fromVersion: current.version,
+            toVersion: updated.version,
+            oldValue: current.status,
+            newValue: updated.status,
+            changedBy: actor.id,
+            operationId,
+          });
+        }
+        await fieldHistoryRepo.recordFieldChanges(historyEntries, client);
+
         await auditRepo.insert(
           {
             userId: actor.id,
             entityType: 'job',
             entityId: jobId,
+            operationId,
             action: 'JOB_ASSIGNED',
             oldData: {
               status: current.status,
               version: current.version,
-              assigneeIds: previousAssignees.map((a) => a.userId),
+              assigneeIds: prevIds,
             },
             newData: {
               status: updated.status,
@@ -314,11 +445,42 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
           client
         );
 
+        // Emit scoped access revocation events for workers who lost access
+        const nextIdSet = new Set(uniqueAssigneeIds);
+        for (const revokedUserId of prevIds) {
+          if (!nextIdSet.has(revokedUserId)) {
+            await changeFeedRepo.appendEvent(
+              {
+                entityType: 'job',
+                entityId: jobId,
+                jobId,
+                changeType: 'ACCESS_REVOKED',
+                newVersion: updated.version,
+                targetUserId: revokedUserId,
+                sourceOperationId: operationId,
+              },
+              client
+            );
+          }
+        }
+
+        await changeFeedRepo.appendEvent(
+          {
+            entityType: 'job',
+            entityId: jobId,
+            jobId,
+            changeType: 'UPSERT',
+            newVersion: updated.version,
+            sourceOperationId: operationId,
+          },
+          client
+        );
+
         return updated;
       });
     },
 
-    async softDeleteJob(actor, jobId, expectedVersion) {
+    async softDeleteJob(actor, jobId, expectedVersion, operationId = null) {
       if (actor.role !== 'ADMIN' && actor.role !== 'SUPERVISOR') {
         throw new ForbiddenError('Only supervisors or administrators may delete jobs.');
       }
@@ -337,6 +499,7 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
           );
         }
 
+        const previousAssignees = await assignmentRepo.listActiveByJobId(jobId, client);
         const deleted = await jobRepo.softDeleteWithVersion(jobId, expectedVersion, actor.id, client);
         if (!deleted) {
           throw new ConflictError('Concurrent delete conflict detected.', [], 'VERSION_CONFLICT');
@@ -344,14 +507,59 @@ export function createJobService({ pool, jobRepo, assignmentRepo, userRepo, audi
 
         await assignmentRepo.deactivateAllForJob(jobId, client);
 
+        await fieldHistoryRepo.recordFieldChanges(
+          [
+            {
+              entityType: 'job',
+              entityId: jobId,
+              fieldName: 'deletedAt',
+              fromVersion: current.version,
+              toVersion: deleted.version,
+              oldValue: null,
+              newValue: serializeFieldValue(deleted.deletedAt),
+              changedBy: actor.id,
+              operationId,
+            },
+          ],
+          client
+        );
+
         await auditRepo.insert(
           {
             userId: actor.id,
             entityType: 'job',
             entityId: jobId,
+            operationId,
             action: 'JOB_SOFT_DELETED',
             oldData: { status: current.status, version: current.version, deletedAt: null },
             newData: { status: deleted.status, version: deleted.version, deletedAt: deleted.deletedAt },
+          },
+          client
+        );
+
+        for (const assignee of previousAssignees) {
+          await changeFeedRepo.appendEvent(
+            {
+              entityType: 'job',
+              entityId: jobId,
+              jobId,
+              changeType: 'ACCESS_REVOKED',
+              newVersion: deleted.version,
+              targetUserId: assignee.userId,
+              sourceOperationId: operationId,
+            },
+            client
+          );
+        }
+
+        await changeFeedRepo.appendEvent(
+          {
+            entityType: 'job',
+            entityId: jobId,
+            jobId,
+            changeType: 'TOMBSTONE',
+            newVersion: deleted.version,
+            sourceOperationId: operationId,
           },
           client
         );

@@ -5,6 +5,7 @@ function mapJobRow(row, assignees = []) {
     title: row.title,
     description: row.description,
     equipmentId: row.equipment_id,
+    equipmentName: row.equipment_name ?? null,
     location: row.location,
     priority: row.priority,
     status: row.status,
@@ -113,12 +114,12 @@ export function createJobRepository(pool) {
       return rows[0] ? mapJobRow(rows[0], []) : null;
     },
 
-    async create({ title, description, equipmentId, location, priority, dueDate, createdBy }, client) {
+    async create({ title, description, equipmentId, equipmentName = null, location, priority, dueDate, createdBy }, client) {
       const { rows } = await client.query(
-        `INSERT INTO jobs (title, description, equipment_id, location, priority, status, due_date, version, created_by)
-         VALUES ($1, $2, $3, $4, $5, 'CREATED', $6, 1, $7)
+        `INSERT INTO jobs (title, description, equipment_id, equipment_name, location, priority, status, due_date, version, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, 'CREATED', $7, 1, $8)
          RETURNING *`,
-        [title, description ?? '', equipmentId, location, priority ?? 'MEDIUM', dueDate ?? null, createdBy]
+        [title, description ?? '', equipmentId, equipmentName, location, priority ?? 'MEDIUM', dueDate ?? null, createdBy]
       );
       return mapJobRow(rows[0], []);
     },
@@ -126,7 +127,7 @@ export function createJobRepository(pool) {
     async updateWithVersion(
       id,
       expectedVersion,
-      { title, description, equipmentId, location, priority, status, dueDate },
+      { title, description, equipmentId, equipmentName = null, location, priority, status, dueDate },
       client
     ) {
       const { rows } = await client.query(
@@ -134,15 +135,16 @@ export function createJobRepository(pool) {
          SET title = $3,
              description = $4,
              equipment_id = $5,
-             location = $6,
-             priority = $7,
-             status = $8,
-             due_date = $9,
+             equipment_name = $6,
+             location = $7,
+             priority = $8,
+             status = $9,
+             due_date = $10,
              version = version + 1,
              updated_at = now()
          WHERE id = $1 AND version = $2 AND deleted_at IS NULL
          RETURNING *`,
-        [id, expectedVersion, title, description, equipmentId, location, priority, status, dueDate]
+        [id, expectedVersion, title, description, equipmentId, equipmentName, location, priority, status, dueDate]
       );
       return rows[0] ? mapJobRow(rows[0], []) : null;
     },
