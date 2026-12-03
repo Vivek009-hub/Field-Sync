@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { createFaultInjectionMiddleware } from './middleware/faultInjection.js';
 import { createLoginRateLimiter } from './middleware/rateLimit.js';
 import { requestIdMiddleware, requestLoggerMiddleware } from './middleware/requestId.js';
 import { createAssignmentRepository } from './repositories/assignmentRepo.js';
@@ -123,13 +124,23 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'If-Match', 'X-Attachment-Sha256'],
+      allowedHeaders: [
+        'Content-Type',
+        'X-CSRF-Token',
+        'X-Request-Id',
+        'If-Match',
+        'X-Attachment-Sha256',
+        ...(!config.isProduction && config.enableFaultInjection ? ['X-FieldSync-Fault'] : []),
+      ],
       exposedHeaders: ['X-Request-Id'],
     })
   );
 
   app.use(cookieParser());
   app.use(express.json({ limit: config.bodyLimit }));
+  if (!config.isProduction && config.enableFaultInjection) {
+    app.use(createFaultInjectionMiddleware({ config, controller: overrides.faultController ?? null }));
+  }
 
   app.use('/api', createHealthRouter({ pool }));
   app.use(

@@ -156,7 +156,7 @@ export function createAttachmentRepository(pool) {
          JOIN jobs j ON j.id = a.job_id
          WHERE a.deleted_at IS NULL
            AND a.upload_status IN ('PENDING_UPLOAD', 'UPLOADING', 'UPLOAD_FAILED')
-           AND (a.updated_at < $1 OR j.deleted_at IS NOT NULL)`,
+           AND (a.updated_at <= $1 OR j.deleted_at IS NOT NULL)`,
         [cutoffDate.toISOString()]
       );
       return rows.map(mapAttachmentRow);

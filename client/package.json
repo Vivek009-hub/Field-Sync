@@ -9,7 +9,9 @@
     "build": "vite build",
     "preview": "vite preview --port 4173",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:reliability": "vitest run tests/phase8.reliability.test.js",
+    "test:e2e": "playwright test",
+    "test:e2e:reliability": "playwright test tests/e2e/reliability-matrix.spec.js"
   },
   "dependencies": {
     "dexie": "^4.0.11",

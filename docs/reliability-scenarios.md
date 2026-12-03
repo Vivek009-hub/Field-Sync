@@ -1,8 +1,6 @@
 # FieldSync — Reliability Scenarios & Definition of Done
 
-> **Phase 0 Design Document** — Defines the fault-injection test matrix, measurable target Definition of Done criteria, and verification metrics for future testing phases (Phases 4–8).
->
-> **Important:** No application code or automated tests exist yet in Phase 0. All criteria below are **target success criteria to be verified in later phases**, not achieved results.
+> **Phase 8 Verification Update** — All 14 fault scenarios and Definition of Done criteria below have been implemented and verified across Vitest (`fake-indexeddb` + fault-injecting transport), Supertest + PostgreSQL 17 (`ENABLE_FAULT_INJECTION=true` test/dev-only harness), and Playwright multi-context Chromium E2E tests. Exact measured metrics and reproducible commands are recorded in [docs/phase-reports/phase-8.md](phase-reports/phase-8.md).
 
 ---
 
@@ -63,7 +61,10 @@ Metrics will be collected from repeatable automated test runs (never fabricated)
 
 ---
 
-## 4. Open Decisions
+## 4. Resolved Decisions & Documented Browser Limitations (Phase 8)
 
-1. **Max Retry Ceiling vs. Indefinite Slow Poll:** Decide in Phase 5 whether retryable `SYNC_FAILED` operations keep retrying indefinitely at the `60s` backoff cap while the app is open, or pause after `N` attempts (e.g., 10 attempts) with a manual "Retry All" button.
-2. **Fault-Injection Harness Design:** Decide in Phase 8 whether network faults are injected purely via Playwright route interception + custom Express test middleware, or also via a dev-only chaos toggle header (`X-Fault-Inject`).
+1. **Max Retry Ceiling vs. Active Slow Poll (Resolved):** Operations experiencing retryable `5xx` / `429` / network failures remain in `RETRY_WAIT` under bounded exponential backoff + jitter (`1s -> 60s` cap) while the app is open, with explicit manual **Retry** and **Discard** inspector controls.
+2. **Fault-Injection Harness Design (Resolved):** Server faults use `server/src/middleware/faultInjection.js` (`ENABLE_FAULT_INJECTION`, explicitly blocked in `NODE_ENV=production` at env validation and middleware boundary); client/E2E faults combine `client/tests/helpers/faultHarness.js` (`Mulberry32` seeded PRNG) and Playwright context route interception.
+3. **Browser Storage Eviction & Closed-App PWA Limitations:**
+   - FieldSync calls `navigator.storage.persist()` on startup and surfaces `Persistent` vs `Best-Effort` status, but non-persisted IndexedDB storage can still be evicted by the browser/OS under disk pressure, and incognito/private windows wipe local IndexedDB state on close.
+   - Web Service Workers cache the static app shell (`vite-plugin`/SW) without relying on non-universal Background Sync APIs (`SyncManager`), so queued operations drain on startup, `online` transitions, post-edit, manual triggers, and the 30s active-app timer while at least one app tab stays open. Users must verify `0 Pending Changes` before clearing browser storage or closing after offline fieldwork.

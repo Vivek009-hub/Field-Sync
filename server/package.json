@@ -11,6 +11,7 @@
     "migrate:test": "node src/db/migrate.js --test",
     "seed": "node src/db/seed.js",
     "test": "vitest run",
+    "test:reliability": "vitest run tests/phase8.reliability.integration.test.js",
     "test:watch": "vitest"
   },
   "dependencies": {

@@ -57,6 +57,10 @@ const envSchema = z.object({
   STORAGE_S3_SECRET_KEY: z.string().optional(),
   ATTACHMENT_MAX_BYTES: z.coerce.number().int().positive().max(25 * 1024 * 1024).default(10 * 1024 * 1024),
   ATTACHMENT_ORPHAN_TTL_MS: z.coerce.number().int().positive().default(24 * 60 * 60 * 1000),
+  ENABLE_FAULT_INJECTION: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((val) => val === 'true'),
 });
 
 export function loadConfig(overrides = {}) {
@@ -90,10 +94,15 @@ export function loadConfig(overrides = {}) {
 
   const isProduction = data.NODE_ENV === 'production';
 
+  if (isProduction && data.ENABLE_FAULT_INJECTION) {
+    throw new Error('ENABLE_FAULT_INJECTION cannot be enabled in production.');
+  }
+
   return Object.freeze({
     nodeEnv: data.NODE_ENV,
     isProduction,
     isTest: data.NODE_ENV === 'test',
+    enableFaultInjection: !isProduction && Boolean(data.ENABLE_FAULT_INJECTION),
     port: data.PORT,
     databaseUrl: normalizePostgresUrl(data.DATABASE_URL),
     testDatabaseUrl: data.TEST_DATABASE_URL

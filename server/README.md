@@ -1,7 +1,7 @@
 # FieldSync Server (`server/`)
 
-> **Status: Phase 7 Implemented** — Express.js REST API, Phase 1–7 PostgreSQL schema (`001`–`004`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync, Supervisor conflict resolution (`/api/conflicts`), and reliable private attachment uploads (`/api/attachments`) backed by a configurable object storage adapter (`local` disk default or `s3`) with binary magic-byte inspection, SHA-256 verification, and orphan reconciliation.
-> **Deferred:** Phase 8 chaos/fault-injection suite & Phase 9 Docker/CI/CD are not implemented yet.
+> **Status: Phase 8 Implemented** — Express.js REST API, Phase 1–7 PostgreSQL schema (`001`–`004`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync, Supervisor conflict resolution (`/api/conflicts`), reliable private attachment uploads (`/api/attachments`), and a test/dev-only deterministic fault-injection harness (`ENABLE_FAULT_INJECTION`, explicitly blocked in `NODE_ENV=production`).
+> **Deferred:** Phase 9 Docker/CI/CD deployment is not implemented yet.
 
 ---
 
@@ -37,8 +37,9 @@ npm run migrate:test
 # Seed development accounts + sample job, checklist items & note (NODE_ENV=development only)
 npm run seed
 
-# Run all server integration tests against TEST_DATABASE_URL
+# Run all server integration & Phase 8 reliability suites against TEST_DATABASE_URL
 npm test
+npm run test:reliability
 
 # Start HTTP server
 npm start

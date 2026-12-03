@@ -536,7 +536,10 @@ export function createAttachmentService({
         throw new ForbiddenError('Only administrators or supervisors may run attachment orphan cleanup.');
       }
 
-      const cutoffDate = new Date(Date.now() - staleOlderThanMs);
+      const cutoffDate =
+        staleOlderThanMs === 0
+          ? new Date(Date.now() + 1000)
+          : new Date(Date.now() - staleOlderThanMs);
       let cleanedStaleRows = 0;
       let removedOrphanObjects = 0;
 
