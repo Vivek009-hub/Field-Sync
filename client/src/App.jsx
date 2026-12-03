@@ -12,6 +12,7 @@ import { JobDetail } from './features/jobs/JobDetail.jsx';
 import { JobList } from './features/jobs/JobList.jsx';
 import { StatusBar } from './features/sync/StatusBar.jsx';
 import {
+  useJobAttachments,
   useJobOperations,
   useJobProjection,
   useJobProjections,
@@ -21,10 +22,12 @@ import {
   useUserDb,
 } from './hooks/useFieldSyncDb.js';
 import { apiClient } from './services/apiClient.js';
+import { captureLocalAttachment } from './services/attachmentService.js';
 import {
   bootstrapSnapshotsIntoDb,
   createLocalEditService,
 } from './services/localEditService.js';
+import { createAttachmentQueueRepository } from './sync/attachmentQueueRepo.js';
 import { createHttpSyncTransport } from './sync/httpSyncTransport.js';
 import { createQueueRepository } from './sync/queueRepo.js';
 import { createSyncEngine } from './sync/syncEngine.js';
@@ -58,11 +61,13 @@ export function App() {
   const selectedJob = useJobProjection(db, selectedJobId || jobs[0]?.id || null);
   const allPendingOps = usePendingOperations(db);
   const jobOperations = useJobOperations(db, selectedJob?.id || null);
+  const jobAttachments = useJobAttachments(db, selectedJob?.id || null);
   const lastBootstrapAt = useLastBootstrapAt(db);
   const lastSyncAt = useLastSyncAt(db);
 
   const rawLocalEditService = useMemo(() => (db ? createLocalEditService(db) : null), [db]);
   const queueRepo = useMemo(() => (db ? createQueueRepository(db) : null), [db]);
+  const attachmentQueueRepo = useMemo(() => (db ? createAttachmentQueueRepository(db) : null), [db]);
   const transport = useMemo(() => createHttpSyncTransport(), []);
 
   const handleAuthRequired = useCallback(() => {
@@ -167,6 +172,38 @@ export function App() {
       },
     };
   }, [queueRepo, serverReachable, triggerSync]);
+
+  const handleCaptureAttachment = useCallback(
+    async (jobId, file) => {
+      if (!db || !user) return null;
+      const saved = await captureLocalAttachment(db, user, jobId, file);
+      if (navigator.onLine && serverReachable && !syncEngineRef.current?.isAuthPaused()) {
+        triggerSync('post_attachment');
+      }
+      return saved;
+    },
+    [db, user, serverReachable, triggerSync]
+  );
+
+  const handleRetryAttachment = useCallback(
+    async (attachmentId) => {
+      if (!attachmentQueueRepo) return null;
+      const res = await attachmentQueueRepo.retryAttachment(attachmentId);
+      if (navigator.onLine && serverReachable && !syncEngineRef.current?.isAuthPaused()) {
+        triggerSync('manual');
+      }
+      return res;
+    },
+    [attachmentQueueRepo, serverReachable, triggerSync]
+  );
+
+  const handleDiscardAttachment = useCallback(
+    async (attachmentId) => {
+      if (!attachmentQueueRepo) return false;
+      return attachmentQueueRepo.discardAttachment(attachmentId);
+    },
+    [attachmentQueueRepo]
+  );
 
   const handleResolveConflict = useCallback(
     async (conflictId, resolutionPayload) => {
@@ -380,9 +417,13 @@ export function App() {
             <JobDetail
               job={selectedJob}
               operations={jobOperations}
+              localAttachments={jobAttachments}
               user={user}
               localEditService={localEditService}
               queueRepo={interactiveQueueRepo}
+              onCaptureAttachment={handleCaptureAttachment}
+              onRetryAttachment={handleRetryAttachment}
+              onDiscardAttachment={handleDiscardAttachment}
             />
           </div>
         </div>

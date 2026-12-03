@@ -48,6 +48,15 @@ const envSchema = z.object({
   LOGIN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   DEV_SEED_PASSWORD: z.string().optional(),
+  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  STORAGE_LOCAL_DIR: z.string().default(path.join(SERVER_ROOT, 'storage', 'attachments')),
+  STORAGE_S3_ENDPOINT: z.string().optional(),
+  STORAGE_S3_BUCKET: z.string().optional(),
+  STORAGE_S3_REGION: z.string().default('us-east-1'),
+  STORAGE_S3_ACCESS_KEY: z.string().optional(),
+  STORAGE_S3_SECRET_KEY: z.string().optional(),
+  ATTACHMENT_MAX_BYTES: z.coerce.number().int().positive().max(25 * 1024 * 1024).default(10 * 1024 * 1024),
+  ATTACHMENT_ORPHAN_TTL_MS: z.coerce.number().int().positive().default(24 * 60 * 60 * 1000),
 });
 
 export function loadConfig(overrides = {}) {
@@ -98,5 +107,16 @@ export function loadConfig(overrides = {}) {
     loginRateLimitWindowMs: data.LOGIN_RATE_LIMIT_WINDOW_MS,
     loginRateLimitMax: data.LOGIN_RATE_LIMIT_MAX,
     devSeedPassword: data.DEV_SEED_PASSWORD,
+    storageProvider: data.STORAGE_PROVIDER,
+    storageLocalDir: path.resolve(data.STORAGE_LOCAL_DIR),
+    storageS3: {
+      endpoint: data.STORAGE_S3_ENDPOINT || null,
+      bucket: data.STORAGE_S3_BUCKET || null,
+      region: data.STORAGE_S3_REGION,
+      accessKey: data.STORAGE_S3_ACCESS_KEY || null,
+      secretKey: data.STORAGE_S3_SECRET_KEY || null,
+    },
+    attachmentMaxBytes: data.ATTACHMENT_MAX_BYTES,
+    attachmentOrphanTtlMs: data.ATTACHMENT_ORPHAN_TTL_MS,
   });
 }

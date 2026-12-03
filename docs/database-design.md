@@ -258,12 +258,12 @@ Persists detected concurrency/business conflicts for supervisor visibility and r
 - **Fields:** `entity_type`, `entity_id`, `server_version`, `incoming_version`, `conflict_type` (`SAME_FIELD_CONFLICT` | `STATE_TRANSITION_CONFLICT` | `ASSIGNMENT_CONFLICT` | `DELETE_CONFLICT` | `STALE_BASE_VERSION`), `field_name` (`VARCHAR NULL`), `base_data` (`JSONB NULL`), `server_data` (`JSONB`), `incoming_data` (`JSONB`), `status` (`OPEN` | `UNDER_REVIEW` | `RESOLVED`), `resolution_action` (`ACCEPT_SERVER` | `ACCEPT_INCOMING` | `MERGE_SELECTED` | `MANUAL_OVERRIDE`), `resolution_data` (`JSONB NULL`), `created_at`, `resolved_at`.
 - **Retention:** Conflict records are **never deleted** upon resolution; they transition to `RESOLVED` and remain linked to `audit_logs`.
 
-### 2.8 `attachments` (Phase 2 / Upload Flow in Phase 7)
-Metadata for inspection photos and documents. Binary bytes live in object storage, never in PostgreSQL.
+### 2.8 `attachments` (Phase 2 / Extended & Implemented in Phase 7)
+Metadata for inspection photos and documents. Binary bytes live in private object storage (`local` disk in dev or configurable `s3`), never in PostgreSQL.
 - **PK:** `id` (`UUID`)
-- **FKs:** `job_id -> jobs.id`, `uploaded_by -> users.id`
-- **Unique:** `operation_id` (`UUID UNIQUE`) or `UNIQUE (job_id, checksum_sha256, uploaded_by)` / `storage_key` (`UNIQUE`) to deduplicate attachment registration retries.
-- **Fields:** `file_name`, `storage_key`, `mime_type`, `file_size`, `checksum_sha256`, `upload_status` (`PENDING_UPLOAD` | `UPLOADING` | `UPLOAD_FAILED` | `VERIFIED`), `created_at`, `verified_at`, `deleted_at`.
+- **FKs:** `job_id -> jobs.id`, `uploaded_by -> users.id`, `operation_id -> operations.operation_id NULL`
+- **Unique:** `operation_id` (`UUID UNIQUE` on finalize), `initiated_operation_id` (`UUID UNIQUE` on initiate), and `storage_key` (`UNIQUE`, `<jobId>/<attachmentId>`) to deduplicate initiate & finalize retries.
+- **Fields:** `file_name`, `storage_key`, `storage_provider` (`local` | `s3`), `mime_type`, `file_size`, `checksum_sha256`, `upload_status` (`PENDING_UPLOAD` | `UPLOADING` | `UPLOAD_FAILED` | `VERIFIED`), `failure_reason`, `verified_size`, `verified_checksum_sha256`, `version`, `created_at`, `verified_at`, `updated_at`, `deleted_at`.
 
 ### 2.9 `audit_logs` (Phase 1 / Extended Phase 2)
 Immutable append-only trace of important state changes, sync operations, and conflict resolutions.

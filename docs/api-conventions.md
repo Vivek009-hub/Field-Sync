@@ -1,6 +1,6 @@
 # FieldSync — API & Naming Conventions
 
-> **Phase 6 Update** — Health, Auth, Core Job, Bidirectional Sync (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`), and Conflict Review & Resolution (`/api/conflicts`, `/api/conflicts/:id`, `/api/conflicts/:id/resolve`) endpoints below are **implemented**. Attachment endpoints remain **PLANNED / NOT IMPLEMENTED** for Phase 7.
+> **Phase 7 Update** — Health, Auth, Core Job, Bidirectional Sync (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`), Conflict Review & Resolution (`/api/conflicts`, `/api/conflicts/:id`, `/api/conflicts/:id/resolve`), and Reliable Attachments (`/api/attachments/*`) endpoints below are **implemented**.
 
 ---
 
@@ -189,12 +189,16 @@ All cookie-authenticated mutating requests (`POST`, `PATCH`, `DELETE`, except `/
 | `GET` | `/api/conflicts/:id` | `ADMIN`, `SUPERVISOR` | `200`, `400`, `401`, `403`, `404` | Retrieve full three-way detail for a single conflict record. |
 | `POST` | `/api/conflicts/:id/resolve` | `ADMIN`, `SUPERVISOR` + CSRF | `200`, `400`, `401`, `403`, `404`, `409`, `422` | Resolve an open conflict via `ACCEPT_SERVER`, `ACCEPT_INCOMING`, `MERGE_SELECTED`, or `MANUAL_OVERRIDE`. Requires `expectedServerVersion` (returns `409 STALE_RESOLUTION_VERSION` on mismatch) and stable `resolutionOperationId` (idempotent replay, advisory-locked concurrency, forbids `DELETE_CONFLICT` resurrection with `422`), writes `CONFLICT_RESOLVED` audit log & `change_feed`, and leaves the original `operations` receipt immutable. |
 
-### 2.6 Attachments (Planned: Phase 7 — Design TBD)
-Attachment endpoints will be finalized in Phase 7 alongside the object-storage adapter decision:
-- Planned capabilities:
-  - `POST /api/jobs/:id/attachments/init` (or `POST /api/attachments/presign`) — Validate MIME/size/checksum and create `PENDING_UPLOAD` metadata row or issue pre-signed upload target.
-  - `POST /api/attachments/:id/confirm` — Verify object exists in storage with matching `checksumSha256` and size before marking `VERIFIED`.
-  - `GET /api/attachments/:id/download` — Authorized download / signed URL redirect.
+### 2.6 Attachments (Implemented: Phase 7)
+| Method | Path | Auth / Role | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/attachments/initiate` | Assigned / `SUPERVISOR` / `ADMIN` + CSRF | `200`, `400`, `401`, `403`, `404`, `409` | Idempotently register pending attachment metadata (`attachmentId`, `operationId`, `jobId`, `fileName`, `mimeType`, `fileSize`, `checksumSha256`) and return private upload path (`PUT /api/attachments/:id/upload`). Rejects unsupported types, oversize files (`> ATTACHMENT_MAX_BYTES`), unassigned workers, and deleted jobs (`409 JOB_DELETED`). |
+| `PUT` | `/api/attachments/:id/upload` | Uploader / `SUPERVISOR` / `ADMIN` + CSRF | `200`, `400`, `401`, `403`, `404`, `409`, `413` | Accept raw binary bytes, verify magic-byte file content, byte length, and SHA-256 checksum, and store object privately via `objectStorageAdapter` (`local` or `s3`). Does **not** mark `VERIFIED`. |
+| `POST` | `/api/attachments/:id/finalize` | Uploader / `SUPERVISOR` / `ADMIN` + CSRF | `200`, `400`, `401`, `403`, `404`, `409` | Verify object presence/size/checksum in storage and atomically commit `VERIFIED` attachment status, `operations` receipt (`operationId`), `field_history`, `audit_logs`, and `change_feed` (`UPSERT`). Replay-idempotent per `operationId`. |
+| `GET` | `/api/attachments/:id/status` | Assigned / `SUPERVISOR` / `ADMIN` | `200`, `400`, `401`, `403`, `404`, `409` | Authoritative upload status + `objectExists` / `canFinalize` for crash & lost-response recovery. |
+| `GET` | `/api/attachments/:id/download` | Assigned / `SUPERVISOR` / `ADMIN` | `200`, `400`, `401`, `403`, `404`, `409` | Authorized download of `VERIFIED` attachment from private storage with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. |
+| `GET` | `/api/attachments/job/:jobId` | Assigned / `SUPERVISOR` / `ADMIN` | `200`, `400`, `401`, `403`, `404`, `409` | List verified attachments on a job. |
+| `POST` | `/api/attachments/reconcile` | `ADMIN`, `SUPERVISOR` + CSRF | `200`, `400`, `401`, `403` | Scan stale unverified / deleted-job rows and orphaned storage keys, deleting unverified objects cleanly. |
 
 ---
 

@@ -105,6 +105,17 @@ export function getUserDatabase(userId) {
         });
     });
 
+  db.version(3).stores({
+    canonicalJobs: 'id, status, priority, updatedAt',
+    jobProjections: 'id, status, priority, localUpdatedAt',
+    operations:
+      'operationId, entityId, jobId, entityType, syncStatus, predecessorOperationId, nextAttemptAt, localSeq, createdAt',
+    attachments: 'id, jobId, operationId, uploadStatus, localSeq, nextAttemptAt, createdAt',
+    attachmentBlobs: 'id, jobId',
+    metadata: 'key',
+    syncLocks: 'key',
+  });
+
   userDbCache.set(userId, db);
   return db;
 }

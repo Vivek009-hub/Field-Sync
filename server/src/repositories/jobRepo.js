@@ -1,4 +1,4 @@
-function mapJobRow(row, assignees = [], checklistItems = [], notes = []) {
+function mapJobRow(row, assignees = [], checklistItems = [], notes = [], attachments = []) {
   if (!row) return null;
   return {
     id: row.id,
@@ -19,6 +19,7 @@ function mapJobRow(row, assignees = [], checklistItems = [], notes = []) {
     assignees,
     checklistItems,
     notes,
+    attachments,
   };
 }
 
@@ -113,7 +114,30 @@ export function createJobRepository(pool) {
                     WHERE n.job_id = j.id AND n.deleted_at IS NULL
                   ),
                   '[]'::json
-                ) AS notes
+                ) AS notes,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', a.id,
+                        'jobId', a.job_id,
+                        'uploadedBy', a.uploaded_by,
+                        'fileName', a.file_name,
+                        'mimeType', a.mime_type,
+                        'fileSize', a.file_size,
+                        'checksumSha256', a.checksum_sha256,
+                        'uploadStatus', a.upload_status,
+                        'version', a.version,
+                        'verifiedAt', a.verified_at,
+                        'createdAt', a.created_at
+                      )
+                      ORDER BY a.verified_at ASC, a.created_at ASC
+                    )
+                    FROM attachments a
+                    WHERE a.job_id = j.id AND a.upload_status = 'VERIFIED' AND a.deleted_at IS NULL
+                  ),
+                  '[]'::json
+                ) AS attachments
          FROM jobs j
          WHERE ${conditions.join(' AND ')}
          ORDER BY j.created_at DESC
@@ -122,7 +146,7 @@ export function createJobRepository(pool) {
       );
 
       return rows.map((r) =>
-        mapJobRow(r, r.assignees || [], r.checklist_items || [], r.notes || [])
+        mapJobRow(r, r.assignees || [], r.checklist_items || [], r.notes || [], r.attachments || [])
       );
     },
 
@@ -185,7 +209,30 @@ export function createJobRepository(pool) {
                     WHERE n.job_id = j.id AND n.deleted_at IS NULL
                   ),
                   '[]'::json
-                ) AS notes
+                ) AS notes,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', a.id,
+                        'jobId', a.job_id,
+                        'uploadedBy', a.uploaded_by,
+                        'fileName', a.file_name,
+                        'mimeType', a.mime_type,
+                        'fileSize', a.file_size,
+                        'checksumSha256', a.checksum_sha256,
+                        'uploadStatus', a.upload_status,
+                        'version', a.version,
+                        'verifiedAt', a.verified_at,
+                        'createdAt', a.created_at
+                      )
+                      ORDER BY a.verified_at ASC, a.created_at ASC
+                    )
+                    FROM attachments a
+                    WHERE a.job_id = j.id AND a.upload_status = 'VERIFIED' AND a.deleted_at IS NULL
+                  ),
+                  '[]'::json
+                ) AS attachments
          FROM jobs j
          WHERE j.id = $1 AND j.deleted_at IS NULL`,
         [id]
@@ -195,7 +242,8 @@ export function createJobRepository(pool) {
         rows[0],
         rows[0].assignees || [],
         rows[0].checklist_items || [],
-        rows[0].notes || []
+        rows[0].notes || [],
+        rows[0].attachments || []
       );
     },
 

@@ -126,5 +126,39 @@ export function createHttpSyncTransport({
         body: JSON.stringify({ clientSyncId, operations }),
       });
     },
+
+    async getAttachmentStatus(attachmentId) {
+      return requestJson(`/api/attachments/${encodeURIComponent(attachmentId)}/status`, {
+        method: 'GET',
+      });
+    },
+
+    async initiateAttachment(payload) {
+      return requestJson('/api/attachments/initiate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async uploadAttachmentBinary(attachmentId, blob, { mimeType, checksumSha256 }) {
+      const headers = {
+        'Content-Type': mimeType || 'application/octet-stream',
+      };
+      if (checksumSha256) {
+        headers['X-Attachment-Sha256'] = checksumSha256;
+      }
+      return requestJson(`/api/attachments/${encodeURIComponent(attachmentId)}/upload`, {
+        method: 'PUT',
+        headers,
+        body: blob,
+      });
+    },
+
+    async finalizeAttachment(attachmentId, { operationId, deviceId }) {
+      return requestJson(`/api/attachments/${encodeURIComponent(attachmentId)}/finalize`, {
+        method: 'POST',
+        body: JSON.stringify({ operationId, deviceId }),
+      });
+    },
   };
 }

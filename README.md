@@ -2,7 +2,7 @@
 
 **Offline-first field operations platform for equipment inspection and maintenance jobs, engineered around durable local persistence, idempotent synchronization, version-based concurrency control, and explicit conflict resolution.**
 
-> **Current Status:** Phase 6 Complete — Field-history safe merging, delete/revocation conflict guards, Supervisor-only conflict review & resolution API (`/api/conflicts`), pull-based client resolution propagation with dependent operation review gating, and the Supervisor three-way Conflict Review UI implemented and verified. (Phase 7 attachments deferred.)
+> **Current Status:** Phase 7 Complete — Reliable offline attachment persistence (`IndexedDB` blobs + SHA-256 checksums), initiate/upload/finalize protocol over a configurable object storage adapter (`local` disk default + configurable `s3` provider), content/size/checksum verification, crash & lost-finalize recovery, orphan cleanup/reconciliation, and authorized private downloads implemented and verified. (Phase 8 chaos/fault-injection testing & Phase 9 Docker/CI/CD deferred.)
 
 ---
 
@@ -76,7 +76,7 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 | **Phase 4** | Persistent operation queue, atomic local writes, immutable sent payloads, multi-tab lock | **Completed** |
 | **Phase 5** | Bidirectional sync engine (push/pull), transactional idempotency, conservative conflicts, backoff | **Completed** |
 | **Phase 6** | Conflict hardening, field-history safe merges, supervisor conflict resolution UI | **Completed** |
-| **Phase 7** | Reliable attachment upload queue, integrity checksums, object storage integration | Planned |
+| **Phase 7** | Reliable attachment upload queue, integrity checksums, object storage integration | **Completed** |
 | **Phase 8** | Failure simulation suite, chaos/fault-injection testing, reliability metric verification | Planned |
 | **Phase 9** | Docker Compose, CI/CD, logging/monitoring, deployment, final walkthrough | Planned |
 

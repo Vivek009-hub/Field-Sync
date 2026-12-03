@@ -7,6 +7,7 @@ import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.j
 import { createLoginRateLimiter } from './middleware/rateLimit.js';
 import { requestIdMiddleware, requestLoggerMiddleware } from './middleware/requestId.js';
 import { createAssignmentRepository } from './repositories/assignmentRepo.js';
+import { createAttachmentRepository } from './repositories/attachmentRepo.js';
 import { createAuditRepository } from './repositories/auditRepo.js';
 import { createChangeFeedRepository } from './repositories/changeFeedRepo.js';
 import { createChecklistRepository } from './repositories/checklistRepo.js';
@@ -16,17 +17,20 @@ import { createJobRepository } from './repositories/jobRepo.js';
 import { createNoteRepository } from './repositories/noteRepo.js';
 import { createOperationRepository } from './repositories/operationRepo.js';
 import { createUserRepository } from './repositories/userRepo.js';
+import { createAttachmentsRouter } from './routes/attachmentRoutes.js';
 import { createAuthRouter } from './routes/authRoutes.js';
 import { createConflictsRouter } from './routes/conflictRoutes.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createJobsRouter } from './routes/jobRoutes.js';
 import { createSyncRouter } from './routes/syncRoutes.js';
+import { createAttachmentService } from './services/attachmentService.js';
 import { createAuthService } from './services/authService.js';
 import { createChecklistService } from './services/checklistService.js';
 import { createConflictService } from './services/conflictService.js';
 import { createJobService } from './services/jobService.js';
 import { createNoteService } from './services/noteService.js';
 import { createSyncService } from './services/syncService.js';
+import { createObjectStorageAdapter } from './storage/objectStorageAdapter.js';
 import { createLogger } from './utils/logger.js';
 
 export function createApp({ pool, config, logger = createLogger({ silent: config.isTest }), overrides = {} }) {
@@ -43,6 +47,8 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
   const noteRepo = overrides.noteRepo ?? createNoteRepository(pool);
   const operationRepo = overrides.operationRepo ?? createOperationRepository(pool);
   const conflictRepo = overrides.conflictRepo ?? createConflictRepository(pool);
+  const attachmentRepo = overrides.attachmentRepo ?? createAttachmentRepository(pool);
+  const objectStorage = overrides.objectStorage ?? createObjectStorageAdapter(config);
 
   const authService =
     overrides.authService ?? createAuthService({ pool, config, userRepo, auditRepo });
@@ -84,6 +90,20 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
       jobService,
       checklistService,
     });
+  const attachmentService =
+    overrides.attachmentService ??
+    createAttachmentService({
+      pool,
+      config,
+      attachmentRepo,
+      jobRepo,
+      assignmentRepo,
+      operationRepo,
+      auditRepo,
+      fieldHistoryRepo,
+      changeFeedRepo,
+      objectStorage,
+    });
 
   const requireAuth = createAuthMiddleware({ config, userRepo });
   const loginRateLimiter = overrides.loginRateLimiter ?? createLoginRateLimiter(config);
@@ -102,8 +122,8 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
         return callback(new Error('Origin not allowed by CORS'));
       },
       credentials: true,
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'If-Match'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Request-Id', 'If-Match', 'X-Attachment-Sha256'],
       exposedHeaders: ['X-Request-Id'],
     })
   );
@@ -119,6 +139,14 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
   app.use('/api/jobs', createJobsRouter({ jobService, requireAuth }));
   app.use('/api/sync', createSyncRouter({ syncService, requireAuth }));
   app.use('/api/conflicts', createConflictsRouter({ conflictService, requireAuth }));
+  app.use(
+    '/api/attachments',
+    createAttachmentsRouter({
+      attachmentService,
+      requireAuth,
+      maxBytes: config.attachmentMaxBytes,
+    })
+  );
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));

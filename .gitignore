@@ -39,6 +39,7 @@ logs/
 *.db
 pgdata/
 uploads/
+server/storage/
 tmp/
 .tmp/
 

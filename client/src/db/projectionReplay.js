@@ -9,6 +9,7 @@ export function applyOperationToSnapshot(canonicalJob, op, resultVersion) {
     checklistItems: (canonicalJob.checklistItems || []).map((item) => ({ ...item })),
     notes: (canonicalJob.notes || []).map((note) => ({ ...note })),
     assignees: (canonicalJob.assignees || []).map((a) => ({ ...a })),
+    attachments: (canonicalJob.attachments || []).map((a) => ({ ...a })),
   };
 
   if (op.operationType === 'UPDATE_STATUS' && op.payload?.status) {
@@ -144,6 +145,7 @@ export function computeJobProjection(canonicalJob, activeOps = []) {
     assignees,
     checklistItems,
     notes,
+    attachments: (canonicalJob.attachments || []).map((a) => ({ ...a })),
     // Optimistic & sync metadata kept distinct from serverVersion
     serverVersion: canonicalJob.version,
     serverUpdatedAt: canonicalJob.updatedAt,

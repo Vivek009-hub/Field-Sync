@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AttachmentSection } from '../attachments/AttachmentSection.jsx';
 
 const QUEUE_BADGE = {
   PENDING: 'bg-amber-200 text-amber-950',
@@ -22,7 +23,17 @@ function getAllowedNextStatuses(currentStatus, role) {
   return options;
 }
 
-export function JobDetail({ job, operations, user, localEditService, queueRepo }) {
+export function JobDetail({
+  job,
+  operations,
+  localAttachments = [],
+  user,
+  localEditService,
+  queueRepo,
+  onCaptureAttachment,
+  onRetryAttachment,
+  onDiscardAttachment,
+}) {
   const [noteBody, setNoteBody] = useState('');
   const [saveFeedback, setSaveFeedback] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -303,6 +314,15 @@ export function JobDetail({ job, operations, user, localEditService, queueRepo }
           </button>
         </form>
       </div>
+
+      <AttachmentSection
+        jobId={job.id}
+        localAttachments={localAttachments}
+        serverAttachments={job.attachments || []}
+        onCaptureFile={onCaptureAttachment}
+        onRetryAttachment={onRetryAttachment}
+        onDiscardAttachment={onDiscardAttachment}
+      />
 
       <div className="border-t border-slate-200 pt-4">
         <h3 className="text-sm font-semibold text-slate-900">

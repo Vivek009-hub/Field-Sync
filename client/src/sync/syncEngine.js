@@ -1,5 +1,6 @@
 import { computeJobProjection } from '../db/projectionReplay.js';
 import { bootstrapSnapshotsIntoDb } from '../services/localEditService.js';
+import { processPendingAttachments } from './attachmentSyncManager.js';
 import {
   AuthRequiredError,
   PermanentSyncError,
@@ -364,8 +365,21 @@ export function createSyncEngine({
             const initialPull = await pullUntilCaughtUp();
             const pushOutcomes = await pushUntilBounded();
 
+            let attachmentOutcomes = [];
+            if (typeof transport.initiateAttachment === 'function') {
+              attachmentOutcomes = await processPendingAttachments({
+                db,
+                transport,
+                nowFn,
+                backoffOptions,
+              });
+            }
+
             let finalPull = null;
-            if (pushOutcomes.some((o) => o.outcome === 'APPLIED' || o.outcome === 'CONFLICT')) {
+            if (
+              pushOutcomes.some((o) => o.outcome === 'APPLIED' || o.outcome === 'CONFLICT') ||
+              attachmentOutcomes.some((a) => a.status === 'UPLOADED')
+            ) {
               finalPull = await pullUntilCaughtUp();
             }
 
@@ -376,6 +390,7 @@ export function createSyncEngine({
               recoveredIds,
               initialPull,
               pushOutcomes,
+              attachmentOutcomes,
               finalPull,
             };
             if (onSyncComplete) {

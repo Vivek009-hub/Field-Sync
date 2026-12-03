@@ -23,6 +23,7 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
 
       // Verify online bootstrap from real PostgreSQL dev DB
       await expect(page1.getByTestId('connectivity-badge')).toContainText('Online (Server Verified)');
+      await page1.getByText('Quarterly Turbine Valve Inspection').first().click();
       await expect(page1.getByTestId('detail-job-title')).toContainText('Quarterly Turbine Valve Inspection');
       await expect(page1.getByTestId('detail-business-status')).toContainText('ASSIGNED');
 
@@ -72,6 +73,7 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
 
       // 4. Reload page while STILL OFFLINE (tests Service Worker app-shell cache + IndexedDB restore)
       await page1.reload({ waitUntil: 'domcontentloaded' });
+      await page1.getByText('Quarterly Turbine Valve Inspection').first().click();
       await expect(page1.getByTestId('detail-job-title')).toContainText('Quarterly Turbine Valve Inspection');
       await expect(page1.getByTestId('detail-business-status')).toContainText('COMPLETED');
       await expect(page1.getByTestId('pending-count-badge')).toContainText('4 Pending Changes');
@@ -106,6 +108,7 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
       const page2 = await context2.newPage();
       await page2.goto('http://127.0.0.1:4173');
 
+      await page2.getByText('Quarterly Turbine Valve Inspection').first().click();
       await expect(page2.getByTestId('detail-job-title')).toContainText('Quarterly Turbine Valve Inspection');
       await expect(page2.getByTestId('detail-business-status')).toContainText('COMPLETED');
       await expect(page2.getByTestId('pending-count-badge')).toContainText('4 Pending Changes');

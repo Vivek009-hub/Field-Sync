@@ -1,7 +1,7 @@
 # FieldSync Server (`server/`)
 
-> **Status: Phase 6 Implemented** — Express.js REST API, Phase 1–6 PostgreSQL schema (`001`–`003`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`), and Supervisor-only conflict review & resolution (`/api/conflicts`, `/api/conflicts/:id/resolve`) with advisory locking and immutable receipts.
-> **Deferred:** Phase 7 attachment upload endpoints are not implemented yet.
+> **Status: Phase 7 Implemented** — Express.js REST API, Phase 1–7 PostgreSQL schema (`001`–`004`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync, Supervisor conflict resolution (`/api/conflicts`), and reliable private attachment uploads (`/api/attachments`) backed by a configurable object storage adapter (`local` disk default or `s3`) with binary magic-byte inspection, SHA-256 verification, and orphan reconciliation.
+> **Deferred:** Phase 8 chaos/fault-injection suite & Phase 9 Docker/CI/CD are not implemented yet.
 
 ---
 
@@ -28,10 +28,10 @@ Run from `server/`:
 # Install dependencies
 npm install
 
-# Run Phase 1–6 SQL migrations on development DB
+# Run Phase 1–7 SQL migrations on development DB
 npm run migrate
 
-# Run Phase 1–6 SQL migrations on isolated test DB
+# Run Phase 1–7 SQL migrations on isolated test DB
 npm run migrate:test
 
 # Seed development accounts + sample job, checklist items & note (NODE_ENV=development only)
