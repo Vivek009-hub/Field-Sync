@@ -2,8 +2,7 @@
 
 **Offline-first field operations platform for equipment inspection and maintenance jobs, engineered around durable local persistence, idempotent synchronization, version-based concurrency control, and explicit conflict resolution.**
 
-> **Current Status:** Phase 0 — Project Foundation, System Design & Repository Scaffold.
-> **Important:** This repository currently contains **design specifications and directory placeholders only**. No application code, API routes, database migrations, or runnable builds exist yet.
+> **Current Status:** Phase 1 Complete — Backend Foundation & Core API (`server/` implemented and verified against local PostgreSQL; frontend and sync engine deferred to later phases).
 
 ---
 
@@ -58,7 +57,7 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 | **Frontend** | React, JavaScript / JSX, Vite, Tailwind CSS, PWA | Plain JS/JSX (no TypeScript/TSX) to keep solo iteration fast and focused on sync reliability. |
 | **Client Persistence** | IndexedDB (`Dexie.js` recommended), Service Worker | Durable local snapshots, operation queue, and attachment blobs; Service Worker caches app shell only. |
 | **Backend** | Node.js, Express.js, REST API | Pragmatic single-service API with repository/data-access isolation. |
-| **Authentication** | JWT or HTTP-only secure cookies | Decision criteria and open choice documented in [docs/architecture.md](docs/architecture.md); not implemented yet. |
+| **Authentication** | HttpOnly JWT cookie + CSRF token | Signed HS256 JWT in `HttpOnly` cookie + `X-CSRF-Token` double-submit/JWT-bound check (implemented in Phase 1). |
 | **Database** | PostgreSQL with SQL migrations (no Prisma) | Explicit SQL transactions for atomic idempotency, locking, and change-cursor guarantees. |
 | **File Storage** | Object storage (provider TBD) | Metadata stored in PostgreSQL; binary files in object storage (shortlist in [docs/architecture.md](docs/architecture.md)). |
 | **Testing** | Vitest, React Testing Library, Supertest, Playwright + fault simulation | Covers unit, API integration, and browser offline/failure E2E matrices. |
@@ -70,8 +69,8 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 
 | Phase | Focus | Status |
 | :--- | :--- | :--- |
-| **Phase 0** | Project foundation, architecture, data model, sync & conflict specs, repo scaffold | **In Progress / Current** |
-| **Phase 1** | Backend foundation, minimal SQL migrations, auth, RBAC, core job API | Planned |
+| **Phase 0** | Project foundation, architecture, data model, sync & conflict specs, repo scaffold | **Completed** |
+| **Phase 1** | Backend foundation, minimal SQL migrations, auth, RBAC, core job API | **Completed** |
 | **Phase 2** | Extended schema (`job_assignments`, `notes`, `change_feed`), versioning, audit logging | Planned |
 | **Phase 3** | React PWA shell, IndexedDB local persistence, offline job viewing & local edits | Planned |
 | **Phase 4** | Persistent operation queue, atomic local writes, immutable sent payloads, multi-tab lock | Planned |
@@ -105,6 +104,7 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 - **Node.js** (verified locally: `v22.14.0`)
 - **npm** (verified locally: `11.4.2`)
 - **Git** (verified locally: `2.49.0`)
-- **PostgreSQL & Docker / Docker Compose** — deferred to backend/infrastructure phases (*note: Docker was not detected in the current local environment during Phase 0 inspection*).
+- **PostgreSQL 17+** (verified locally via `fieldsync_dev` and `fieldsync_test`)
+- **Docker / Docker Compose** — deferred to Phase 9 (*note: Docker was not detected in the current local environment*).
 
-> **Note:** There is no `package.json`, build script, or test runner in Phase 0. Application dependencies and runnable services will be introduced starting in Phase 1.
+See [server/README.md](server/README.md) for local PostgreSQL setup, migration, dev seed, and Supertest commands.

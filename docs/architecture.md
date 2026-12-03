@@ -237,9 +237,9 @@ Attachments will store metadata in PostgreSQL and binary blobs in object storage
 
 ## 12. Open Decisions
 
-1. **Authentication Mechanism:** Finalize HTTP-only refresh cookie + in-memory JWT vs. pure cookie session (with CSRF protection) before Phase 1.
-2. **Field Worker Job Metadata Edits:** Confirm whether `FIELD_WORKER` can edit `priority` or only `status`, `notes`, `checklist_items`, and `attachments` (blueprint mentions priority conflict example between workers, whereas least-privilege suggests restricting priority to supervisors — needs explicit choice in Phase 1/2).
-3. **Completed Job Reopening:** Confirm whether only `SUPERVISOR`/`ADMIN` can transition `COMPLETED` -> `IN_PROGRESS`, or if a worker can reopen within a grace window.
+1. **Authentication Mechanism (Resolved in Phase 1):** Implemented as an **HttpOnly `SameSite=Lax` cookie holding a signed HS256 JWT** paired with a JWT-bound **`X-CSRF-Token` double-submit CSRF cookie/header check** on state-changing requests (`POST`, `PATCH`, `DELETE`).
+2. **Field Worker Job Metadata Edits (Resolved in Phase 1):** Under least-privilege, `FIELD_WORKER` updates are restricted to `status` (`ASSIGNED -> IN_PROGRESS -> COMPLETED`) on assigned jobs; `priority`, `title`, `description`, `equipmentId`, `location`, and `dueDate` are restricted to `ADMIN` and `SUPERVISOR`.
+3. **Completed Job Reopening (Resolved in Phase 1):** Only `ADMIN` and `SUPERVISOR` may transition `COMPLETED -> IN_PROGRESS`; `FIELD_WORKER` requests are rejected (`403 REOPEN_REQUIRES_SUPERVISOR`).
 4. **Logout With Pending Offline Operations:** Decide whether logout blocks with a warning when `PENDING_SYNC` operations exist, exports/quarantines them per `userId`, or requires explicit "Discard & Sign Out" confirmation.
 5. **Object Storage Provider:** Select MinIO (local dev) + Cloudflare R2 / AWS S3 (demo deploy) vs. local disk adapter for Phase 7.
 6. **PWA Service Worker Tooling:** Decide between `vite-plugin-pwa` (Workbox) vs. lightweight custom `service-worker.js` in Phase 3.

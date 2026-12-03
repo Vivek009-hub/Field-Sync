@@ -1,8 +1,6 @@
 # FieldSync — API & Naming Conventions
 
-> **Phase 0 Design Document — PLANNED / NOT IMPLEMENTED**
->
-> **Status:** None of the endpoints or schemas below exist in code yet. They define the preliminary REST contract to be implemented incrementally in Phases 1, 2, 5, 6, and 7.
+> **Phase 1 Update** — Health, Auth, and Core Job endpoints below are **implemented in Phase 1** (`server/`). Sync, conflict-resolution, and attachment endpoints remain **PLANNED / NOT IMPLEMENTED** for Phases 5–7.
 
 ---
 
@@ -50,30 +48,132 @@ All non-2xx API responses share one predictable JSON structure:
 
 ---
 
-## 2. Planned Endpoints Catalog (Not Implemented)
+## 2. Endpoints Catalog
 
-### 2.1 Health & Diagnostics (Planned: Phase 1)
-| Method | Path | Auth | Purpose |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | Public | Lightweight server + DB reachability probe (used by client sync engine before assuming connectivity). |
+### 2.1 Health & Diagnostics (Implemented: Phase 1)
+| Method | Path | Auth | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | `200` | Lightweight process liveness check. |
+| `GET` | `/api/ready` | Public | `200`, `503` | Database readiness probe (`SELECT 1` against PostgreSQL). |
 
-### 2.2 Authentication & Users (Planned: Phase 1)
-| Method | Path | Auth / Role | Purpose |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/login` | Public | Authenticate user and issue session cookie / token. |
-| `POST` | `/api/auth/logout` | Authenticated | Invalidate current session / refresh token. |
-| `POST` | `/api/auth/register` | `ADMIN` only *(restricted)* | Create user account and assign role (`ADMIN`, `SUPERVISOR`, `FIELD_WORKER`). Public self-registration is disabled by default. |
-| `GET` | `/api/auth/me` | Authenticated | Return current authenticated user profile and role. |
+### 2.2 Authentication & Users (Implemented: Phase 1)
+All cookie-authenticated mutating requests (`POST`, `PATCH`, `DELETE`, except `/api/auth/login`) require `X-CSRF-Token` matching the `fieldsync_csrf` cookie and the CSRF claim inside the `HttpOnly` `fieldsync_auth` JWT cookie.
 
-### 2.3 Jobs & Assignments (Planned: Phase 1–2)
-| Method | Path | Auth / Role | Purpose |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/jobs` | Authenticated | List jobs (all for `ADMIN`/`SUPERVISOR`; assigned-only for `FIELD_WORKER`). Supports pagination (`limit`, `cursor`/`page`) and filtering (`status`, `priority`). Used for initial authorized bootstrap. |
-| `GET` | `/api/jobs/:id` | Assigned / `SUPERVISOR` / `ADMIN` | Fetch full canonical job snapshot including checklist items, notes, assignments, and verified attachment metadata. |
-| `POST` | `/api/jobs` | `ADMIN`, `SUPERVISOR` | Create a new inspection/maintenance job (`status: CREATED`, `version: 1`). |
-| `PATCH` | `/api/jobs/:id` | Role-scoped | Direct online update (validates `version` for optimistic concurrency; offline client edits go through `POST /api/sync`). |
-| `DELETE` | `/api/jobs/:id` | `ADMIN`, `SUPERVISOR` | Soft-delete job by setting `deleted_at` tombstone, incrementing `version`, and emitting a `TOMBSTONE` to `change_feed`. |
-| `PATCH` | `/api/jobs/:id/assign` | `ADMIN`, `SUPERVISOR` | Assign or unassign field workers in `job_assignments`; updates job status from `CREATED` -> `ASSIGNED` when first worker is assigned. |
+| Method | Path | Auth / Role | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/login` | Public (rate-limited) | `200`, `400`, `401`, `429` | Authenticate user and set `fieldsync_auth` (`HttpOnly`) + `fieldsync_csrf` cookies. |
+| `POST` | `/api/auth/logout` | Authenticated + CSRF | `204`, `401`, `403` | Clear auth and CSRF cookies. |
+| `POST` | `/api/auth/register` | `ADMIN` only + CSRF | `201`, `400`, `401`, `403`, `409` | Create user account and assign role (`ADMIN`, `SUPERVISOR`, `FIELD_WORKER`). |
+| `GET` | `/api/auth/me` | Authenticated | `200`, `401` | Return current authenticated user profile and role. |
+
+### 2.3 Jobs & Assignments (Implemented: Phase 1)
+| Method | Path | Auth / Role | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/jobs` | Authenticated | `200`, `400`, `401` | List active jobs (all for `ADMIN`/`SUPERVISOR`; assigned-only for `FIELD_WORKER`). Supports `status`, `priority`, `limit`, `offset`. |
+| `GET` | `/api/jobs/:id` | Assigned / `SUPERVISOR` / `ADMIN` | `200`, `400`, `401`, `403`, `404` | Fetch job with active assignees. |
+| `POST` | `/api/jobs` | `ADMIN`, `SUPERVISOR` + CSRF | `201`, `400`, `401`, `403` | Create a new job (`status: CREATED`, `version: 1`). |
+| `PATCH` | `/api/jobs/:id` | Role-scoped + CSRF | `200`, `400`, `401`, `403`, `404`, `409`, `422` | Optimistic-versioned update (`expectedVersion` required). Workers may only transition `status` (`ASSIGNED -> IN_PROGRESS -> COMPLETED`). |
+| `DELETE` | `/api/jobs/:id` | `ADMIN`, `SUPERVISOR` + CSRF | `200`, `400`, `401`, `403`, `404`, `409` | Soft-delete job (`expectedVersion` required via body, query, or `If-Match`), deactivate assignments, increment `version`, log audit. |
+| `PATCH` | `/api/jobs/:id/assign` | `ADMIN`, `SUPERVISOR` + CSRF | `200`, `400`, `401`, `403`, `404`, `409`, `422` | Replace active `FIELD_WORKER` assignees (`expectedVersion` required); transitions `CREATED <-> ASSIGNED`. |
+
+---
+
+## 3. Phase 1 Request / Response Examples
+
+### `POST /api/auth/login` -> `200 OK`
+```json
+// Request
+{ "email": "supervisor@fieldsync.local", "password": "********" }
+
+// Response (sets HttpOnly fieldsync_auth and fieldsync_csrf cookies)
+{
+  "user": {
+    "id": "c5cbaace-b192-4a47-9de5-04d50230fb23",
+    "name": "Lead Supervisor",
+    "email": "supervisor@fieldsync.local",
+    "role": "SUPERVISOR",
+    "isActive": true,
+    "createdAt": "2026-12-03T10:15:00.000Z"
+  },
+  "csrfToken": "a1b2c3..."
+}
+```
+
+### `POST /api/jobs` -> `201 Created`
+```json
+// Request (with Cookie + X-CSRF-Token)
+{
+  "title": "Pump Seal Inspection",
+  "description": "Check thermal drift and seals",
+  "equipmentId": "EQ-PMP-01",
+  "location": "Station 2",
+  "priority": "HIGH"
+}
+
+// Response
+{
+  "job": {
+    "id": "97867749-bfb8-42b9-bb2f-515e67e611c5",
+    "title": "Pump Seal Inspection",
+    "description": "Check thermal drift and seals",
+    "equipmentId": "EQ-PMP-01",
+    "location": "Station 2",
+    "priority": "HIGH",
+    "status": "CREATED",
+    "dueDate": null,
+    "version": 1,
+    "createdBy": "c5cbaace-b192-4a47-9de5-04d50230fb23",
+    "createdAt": "2026-12-03T10:16:00.000Z",
+    "updatedAt": "2026-12-03T10:16:00.000Z",
+    "deletedAt": null,
+    "deletedBy": null,
+    "assignees": []
+  }
+}
+```
+
+### `PATCH /api/jobs/:id/assign` -> `200 OK`
+```json
+// Request
+{
+  "expectedVersion": 1,
+  "assigneeIds": ["3b4e0df9-f785-4ebd-a317-896d72f70304"]
+}
+```
+
+### `PATCH /api/jobs/:id` -> `200 OK` / `409 Conflict`
+```json
+// Request
+{
+  "expectedVersion": 2,
+  "status": "IN_PROGRESS"
+}
+
+// 409 Stale Version Response
+{
+  "error": {
+    "code": "VERSION_CONFLICT",
+    "message": "Version mismatch: expected 2, current server version is 3.",
+    "retryable": false,
+    "requestId": "req-7c3b1a2d-...",
+    "details": [{ "field": "expectedVersion", "expectedVersion": 2, "currentVersion": 3 }]
+  }
+}
+```
+
+### `DELETE /api/jobs/:id` -> `200 OK`
+```json
+// Request
+{ "expectedVersion": 3 }
+
+// Response
+{
+  "deleted": true,
+  "jobId": "97867749-bfb8-42b9-bb2f-515e67e611c5",
+  "version": 4,
+  "deletedAt": "2026-12-03T10:18:00.000Z"
+}
+```
 
 ### 2.4 Synchronization (Planned: Phase 5)
 | Method | Path | Auth / Role | Purpose |
