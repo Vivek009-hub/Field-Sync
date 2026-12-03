@@ -35,6 +35,14 @@ export function createChecklistRepository(pool) {
       return mapChecklistRow(rows[0]);
     },
 
+    async findByIdIncludingDeletedForUpdate(id, client) {
+      const { rows } = await client.query(
+        `SELECT * FROM job_checklist_items WHERE id = $1 FOR UPDATE`,
+        [id]
+      );
+      return mapChecklistRow(rows[0]);
+    },
+
     async findByIdForUpdate(id, client) {
       const { rows } = await client.query(
         `SELECT * FROM job_checklist_items WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,

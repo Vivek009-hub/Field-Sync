@@ -72,14 +72,15 @@ FieldSync uses **targeted operations**, never whole-job replacement payloads. Ev
 
 ### 3.1 Atomic Local Projection + Operation Write
 Whenever a user performs an edit in the UI, the client executes a **single IndexedDB readwrite transaction** touching:
-1. `operations_queue`: Appends the frozen operation envelope with `syncStatus: "PENDING_SYNC"`, `localSeq` (monotonic per entity), and `predecessorOperationId` (if another unacknowledged operation exists on the same entity).
-2. `jobs_projection`: Updates the cached local projection immediately so the UI feels responsive offline.
+1. `operations`: Appends the frozen operation envelope with `syncStatus: "PENDING"` (and job-level projection `syncStatus: "PENDING_SYNC"`), `localSeq`, and `predecessorOperationId` (if another unacknowledged operation exists on the same entity).
+2. `jobProjections`: Updates the cached local projection immediately so the UI feels responsive offline.
 
 Because both writes occur in one IndexedDB transaction, a crash or refresh cannot leave a local UI change without a queued operation (or vice versa).
 
 ### 3.2 Canonical Snapshots + Pending-Operation Replay
 - `canonical_jobs` stores **only** server-confirmed state from bootstrap or cursor pull (`GET /api/sync/changes`).
-- `jobs_projection` is always derivable as: `canonical_jobs + replay(PENDING_SYNC | SYNCING | CONFLICT_DETECTED operations ordered by localSeq)`.
+- Client operation queue state machine (implemented in Phase 4): `PENDING`, `IN_FLIGHT`, `RETRY_WAIT`, `ACKNOWLEDGED`, `CONFLICT`, `FAILED`, `BLOCKED`.
+- `jobs_projection` is always derivable as: `canonical_jobs + replay(active non-ACKNOWLEDGED operations ordered by localSeq)`.
 - When a pull response delivers newer server changes while local operations are still pending, the client updates `canonical_jobs` and **replays unacknowledged local operations** onto the projection rather than wiping offline work.
 
 ### 3.3 Immutable Sent Payloads
@@ -245,6 +246,7 @@ sequenceDiagram
 
 ## 6. Open Decisions
 
-1. **Same-Batch Dependent Operations:** Decide in Phase 4/5 whether a single batch may include both `op-1` (`baseVersion: 4`) and chained `op-2` (`predecessorOperationId: op-1`), or if the client only dispatches the head operation per entity per batch round-trip (head-of-line per entity is simpler and avoids version-math drift).
-2. **Pull Triggering During Permanent Failures:** Confirm whether `GET /api/sync/changes` still runs to pull other jobs even if one entity has a `CONFLICT_DETECTED` or `REJECTED_PERMANENT` operation. (Recommended: **Yes**, pull always updates canonical state for unaffected entities while preserving pending ops via replay.)
-3. **Batch Size Limit:** Establish default max operations per `POST /api/sync` request (e.g., `25` or `50` operations) and max request body size before Phase 5.
+1. **Same-Batch Dependent Operations (Resolved in Phase 4):** Client dispatches strictly **head-of-line per entity** (`queueRepo.getDispatchableHeadOperations`). Successors chained via `predecessorOperationId` keep `baseVersion: null` until their predecessor is `ACKNOWLEDGED`, at which point the successor's `baseVersion` is materialized from `resultVersion` before its first transmission (never blindly rebasing over remote changes). If a predecessor enters `CONFLICT` or `FAILED`, dependents automatically transition to `BLOCKED`.
+2. **Pull Triggering During Permanent Failures (Resolved in Phase 5):** `GET /api/sync/pull` always executes at the start and end of sync cycles to keep unaffected entities up-to-date while replaying remaining local operations on top of canonical snapshots.
+3. **Batch Size & Pull Limits (Resolved in Phase 5):** `POST /api/sync/push` enforces `MAX_SYNC_BATCH_SIZE = 25` operations per request (within the `100kb` body limit); `GET /api/sync/pull` enforces `MAX_PULL_LIMIT = 100` change-feed rows per page (default `50`).
+4. **Retention & Security Notes (Phase 5):** Server derives actor identity strictly from the verified `HttpOnly` JWT cookie (`req.user.id`) and rejects `operationId` reuse across different actors or modified canonical payload hashes (`OPERATION_ID_ACTOR_MISMATCH`, `OPERATION_ID_PAYLOAD_MISMATCH`). If `cursor < min_retained_seq`, `pull` returns `requiresRebootstrap: true` and the client reconciles via `GET /api/sync/bootstrap` without discarding local pending operations. Active-app sync runs on startup, `online`, post-edit, manual trigger, and a 30s active-app timer (no background guarantee when the PWA is closed).

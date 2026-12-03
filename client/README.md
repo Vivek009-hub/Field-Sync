@@ -1,7 +1,7 @@
 # FieldSync Client (`client/`)
 
-> **Status: Phase 3 Implemented** — React + Vite + JavaScript/JSX + Tailwind CSS PWA with Service Worker app-shell caching, account-partitioned Dexie/IndexedDB persistence, canonical snapshot + pending-op projection replay, atomic local edit service, storage persistence/quota handling, Vitest unit tests, and Playwright offline E2E verification.
-> **Deferred:** Phase 4 operation queue lifecycle/multi-tab lock, Phase 5 bidirectional sync engine, Phase 6 conflict UI, and Phase 7 attachments are not implemented yet.
+> **Status: Phase 5 Implemented** — React + Vite + Tailwind CSS PWA with Service Worker app-shell caching, account-partitioned Dexie/IndexedDB v2 persistence, canonical snapshot + pending-op projection replay, versioned operation queue state machine, multi-tab Web Lock / fenced IDB lease coordination, bidirectional HTTP sync engine (`POST /api/sync/push`, `GET /api/sync/pull`, `GET /api/sync/bootstrap`), Vitest unit tests, and Playwright E2E verification.
+> **Deferred:** Phase 6 field-history safe merges & Conflict Resolution UI, and Phase 7 attachments are not implemented yet.
 
 ---
 
@@ -29,12 +29,14 @@ npm test
 npm run test:e2e
 ```
 
-## Local Persistence, Device Trust & Account Isolation
+## Local Persistence, Queue Locking & Account Isolation
 
 - **Account Partitioning:** Each authenticated user gets an isolated IndexedDB database (`fieldsync_db_<userId>`). Switching accounts opens a separate database so cached snapshots and pending edits never leak across users.
 - **No Token Storage:** Auth uses server-issued `HttpOnly` cookies; no JWTs or passwords are stored in `IndexedDB` or `localStorage`. A non-secret `fieldsync_device_meta` record stores only the active user's public profile (`id`, `name`, `email`, `role`) so offline browser restarts can reopen the previously bootstrapped local workspace.
 - **Offline Prerequisite:** Initial sign-in and job bootstrap require an online connection; offline access works on any previously bootstrapped account on the device.
 - **Logout Safeguard:** Signing out when `PENDING_SYNC` operations exist warns the user and preserves pending changes safely under their partitioned `fieldsync_db_<userId>` rather than silently discarding them.
 - **Browser Eviction & Quota Handling:** On startup, the client requests `navigator.storage.persist()` and displays persistence status (`Persistent` vs. `Best-Effort`). Because browsers may still evict non-persisted storage under disk pressure and PWAs cannot run arbitrary background sync when closed, users should verify `0 Pending Changes` before clearing browser data. Any `QuotaExceededError` or failed Dexie transaction aborts atomically and surfaces an explicit error banner without showing a false saved confirmation.
+
+- **Multi-Tab Lock & Lease Limits:** Queue drainage acquires a `navigator.locks` exclusive lock (`ifAvailable: true`) where supported, falling back to a transactional IndexedDB lease (`syncLocks`) with TTL expiry and monotonic `fencingToken`. Web Locks release immediately on tab crash; the IndexedDB lease fallback relies on TTL expiry (`15s`) if a tab terminates abruptly before `finally` runs, and background tab timer throttling is guarded by fencing-token verification on release/renew.
 
 See [../docs/architecture.md](../docs/architecture.md) and [../docs/sync-protocol.md](../docs/sync-protocol.md) for full design details.

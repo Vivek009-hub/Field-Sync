@@ -314,170 +314,172 @@ export function createJobService({
       return withTransaction(pool, (client) => this.updateJobTx(client, actor, jobId, input));
     },
 
-    async assignJob(actor, jobId, { expectedVersion, assigneeIds }, operationId = null) {
+    async assignJobTx(client, actor, jobId, { expectedVersion, assigneeIds }, operationId = null) {
       if (actor.role !== 'ADMIN' && actor.role !== 'SUPERVISOR') {
         throw new ForbiddenError('Only supervisors or administrators may assign workers.');
       }
 
       const uniqueAssigneeIds = [...new Set(assigneeIds)];
 
-      return withTransaction(pool, async (client) => {
-        const current = await jobRepo.findByIdForUpdate(jobId, client);
-        if (!current) {
-          throw new NotFoundError('Job not found.', 'JOB_NOT_FOUND');
-        }
+      const current = await jobRepo.findByIdForUpdate(jobId, client);
+      if (!current) {
+        throw new NotFoundError('Job not found.', 'JOB_NOT_FOUND');
+      }
 
-        if (current.version !== expectedVersion) {
-          throw new ConflictError(
-            `Version mismatch: expected ${expectedVersion}, current server version is ${current.version}.`,
-            [{ field: 'expectedVersion', expectedVersion, currentVersion: current.version }],
-            'VERSION_CONFLICT'
+      if (current.version !== expectedVersion) {
+        throw new ConflictError(
+          `Version mismatch: expected ${expectedVersion}, current server version is ${current.version}.`,
+          [{ field: 'expectedVersion', expectedVersion, currentVersion: current.version }],
+          'VERSION_CONFLICT'
+        );
+      }
+
+      if (uniqueAssigneeIds.length > 0) {
+        const users = await userRepo.findActiveByIds(uniqueAssigneeIds, client);
+        if (users.length !== uniqueAssigneeIds.length) {
+          throw new ValidationError('One or more assigneeIds do not exist or are inactive.', [
+            { field: 'assigneeIds', issue: 'Invalid or inactive user ID' },
+          ]);
+        }
+        const nonWorkers = users.filter((u) => u.role !== 'FIELD_WORKER');
+        if (nonWorkers.length > 0) {
+          throw new ValidationError('Only active FIELD_WORKER accounts may be assigned to jobs.', [
+            { field: 'assigneeIds', issue: 'Assignee must have role FIELD_WORKER' },
+          ]);
+        }
+      }
+
+      let nextStatus = current.status;
+      if (current.status === 'CREATED' && uniqueAssigneeIds.length > 0) {
+        nextStatus = 'ASSIGNED';
+      } else if (current.status === 'ASSIGNED' && uniqueAssigneeIds.length === 0) {
+        nextStatus = 'CREATED';
+      } else if (
+        (current.status === 'IN_PROGRESS' || current.status === 'COMPLETED') &&
+        uniqueAssigneeIds.length === 0
+      ) {
+        throw new InvalidTransitionError(
+          `Cannot remove all assignees while job is ${current.status}.`,
+          [{ field: 'assigneeIds', issue: 'Active assignee required for IN_PROGRESS or COMPLETED job' }]
+        );
+      }
+
+      const previousAssignees = await assignmentRepo.listActiveByJobId(jobId, client);
+      const prevIds = previousAssignees.map((a) => a.userId);
+      const nextAssignees = await assignmentRepo.replaceActiveAssignments(
+        jobId,
+        uniqueAssigneeIds,
+        actor.id,
+        client
+      );
+
+      const updated = await jobRepo.updateWithVersion(
+        jobId,
+        expectedVersion,
+        {
+          title: current.title,
+          description: current.description,
+          equipmentId: current.equipmentId,
+          equipmentName: current.equipmentName,
+          location: current.location,
+          priority: current.priority,
+          status: nextStatus,
+          dueDate: current.dueDate,
+        },
+        client
+      );
+
+      if (!updated) {
+        throw new ConflictError('Concurrent assignment conflict detected.', [], 'VERSION_CONFLICT');
+      }
+
+      updated.assignees = nextAssignees;
+
+      const historyEntries = [
+        {
+          entityType: 'job',
+          entityId: jobId,
+          fieldName: 'assignees',
+          fromVersion: current.version,
+          toVersion: updated.version,
+          oldValue: prevIds,
+          newValue: uniqueAssigneeIds,
+          changedBy: actor.id,
+          operationId,
+        },
+      ];
+      if (current.status !== updated.status) {
+        historyEntries.push({
+          entityType: 'job',
+          entityId: jobId,
+          fieldName: 'status',
+          fromVersion: current.version,
+          toVersion: updated.version,
+          oldValue: current.status,
+          newValue: updated.status,
+          changedBy: actor.id,
+          operationId,
+        });
+      }
+      await fieldHistoryRepo.recordFieldChanges(historyEntries, client);
+
+      await auditRepo.insert(
+        {
+          userId: actor.id,
+          entityType: 'job',
+          entityId: jobId,
+          operationId,
+          action: 'JOB_ASSIGNED',
+          oldData: {
+            status: current.status,
+            version: current.version,
+            assigneeIds: prevIds,
+          },
+          newData: {
+            status: updated.status,
+            version: updated.version,
+            assigneeIds: nextAssignees.map((a) => a.userId),
+          },
+        },
+        client
+      );
+
+      // Emit scoped access revocation events for workers who lost access
+      const nextIdSet = new Set(uniqueAssigneeIds);
+      for (const revokedUserId of prevIds) {
+        if (!nextIdSet.has(revokedUserId)) {
+          await changeFeedRepo.appendEvent(
+            {
+              entityType: 'job',
+              entityId: jobId,
+              jobId,
+              changeType: 'ACCESS_REVOKED',
+              newVersion: updated.version,
+              targetUserId: revokedUserId,
+              sourceOperationId: operationId,
+            },
+            client
           );
         }
+      }
 
-        if (uniqueAssigneeIds.length > 0) {
-          const users = await userRepo.findActiveByIds(uniqueAssigneeIds, client);
-          if (users.length !== uniqueAssigneeIds.length) {
-            throw new ValidationError('One or more assigneeIds do not exist or are inactive.', [
-              { field: 'assigneeIds', issue: 'Invalid or inactive user ID' },
-            ]);
-          }
-          const nonWorkers = users.filter((u) => u.role !== 'FIELD_WORKER');
-          if (nonWorkers.length > 0) {
-            throw new ValidationError('Only active FIELD_WORKER accounts may be assigned to jobs.', [
-              { field: 'assigneeIds', issue: 'Assignee must have role FIELD_WORKER' },
-            ]);
-          }
-        }
-
-        let nextStatus = current.status;
-        if (current.status === 'CREATED' && uniqueAssigneeIds.length > 0) {
-          nextStatus = 'ASSIGNED';
-        } else if (current.status === 'ASSIGNED' && uniqueAssigneeIds.length === 0) {
-          nextStatus = 'CREATED';
-        } else if (
-          (current.status === 'IN_PROGRESS' || current.status === 'COMPLETED') &&
-          uniqueAssigneeIds.length === 0
-        ) {
-          throw new InvalidTransitionError(
-            `Cannot remove all assignees while job is ${current.status}.`,
-            [{ field: 'assigneeIds', issue: 'Active assignee required for IN_PROGRESS or COMPLETED job' }]
-          );
-        }
-
-        const previousAssignees = await assignmentRepo.listActiveByJobId(jobId, client);
-        const prevIds = previousAssignees.map((a) => a.userId);
-        const nextAssignees = await assignmentRepo.replaceActiveAssignments(
+      await changeFeedRepo.appendEvent(
+        {
+          entityType: 'job',
+          entityId: jobId,
           jobId,
-          uniqueAssigneeIds,
-          actor.id,
-          client
-        );
+          changeType: 'UPSERT',
+          newVersion: updated.version,
+          sourceOperationId: operationId,
+        },
+        client
+      );
 
-        const updated = await jobRepo.updateWithVersion(
-          jobId,
-          expectedVersion,
-          {
-            title: current.title,
-            description: current.description,
-            equipmentId: current.equipmentId,
-            equipmentName: current.equipmentName,
-            location: current.location,
-            priority: current.priority,
-            status: nextStatus,
-            dueDate: current.dueDate,
-          },
-          client
-        );
+      return updated;
+    },
 
-        if (!updated) {
-          throw new ConflictError('Concurrent assignment conflict detected.', [], 'VERSION_CONFLICT');
-        }
-
-        updated.assignees = nextAssignees;
-
-        const historyEntries = [
-          {
-            entityType: 'job',
-            entityId: jobId,
-            fieldName: 'assignees',
-            fromVersion: current.version,
-            toVersion: updated.version,
-            oldValue: prevIds,
-            newValue: uniqueAssigneeIds,
-            changedBy: actor.id,
-            operationId,
-          },
-        ];
-        if (current.status !== updated.status) {
-          historyEntries.push({
-            entityType: 'job',
-            entityId: jobId,
-            fieldName: 'status',
-            fromVersion: current.version,
-            toVersion: updated.version,
-            oldValue: current.status,
-            newValue: updated.status,
-            changedBy: actor.id,
-            operationId,
-          });
-        }
-        await fieldHistoryRepo.recordFieldChanges(historyEntries, client);
-
-        await auditRepo.insert(
-          {
-            userId: actor.id,
-            entityType: 'job',
-            entityId: jobId,
-            operationId,
-            action: 'JOB_ASSIGNED',
-            oldData: {
-              status: current.status,
-              version: current.version,
-              assigneeIds: prevIds,
-            },
-            newData: {
-              status: updated.status,
-              version: updated.version,
-              assigneeIds: nextAssignees.map((a) => a.userId),
-            },
-          },
-          client
-        );
-
-        // Emit scoped access revocation events for workers who lost access
-        const nextIdSet = new Set(uniqueAssigneeIds);
-        for (const revokedUserId of prevIds) {
-          if (!nextIdSet.has(revokedUserId)) {
-            await changeFeedRepo.appendEvent(
-              {
-                entityType: 'job',
-                entityId: jobId,
-                jobId,
-                changeType: 'ACCESS_REVOKED',
-                newVersion: updated.version,
-                targetUserId: revokedUserId,
-                sourceOperationId: operationId,
-              },
-              client
-            );
-          }
-        }
-
-        await changeFeedRepo.appendEvent(
-          {
-            entityType: 'job',
-            entityId: jobId,
-            jobId,
-            changeType: 'UPSERT',
-            newVersion: updated.version,
-            sourceOperationId: operationId,
-          },
-          client
-        );
-
-        return updated;
-      });
+    async assignJob(actor, jobId, input, operationId = null) {
+      return withTransaction(pool, (client) => this.assignJobTx(client, actor, jobId, input, operationId));
     },
 
     async softDeleteJob(actor, jobId, expectedVersion, operationId = null) {

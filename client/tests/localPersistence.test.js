@@ -70,7 +70,7 @@ describe('Phase 3 Local Persistence, Atomic Edits & Replay', () => {
 
     expect(operation.operationType).toBe('UPDATE_STATUS');
     expect(operation.baseVersion).toBe(2);
-    expect(operation.syncStatus).toBe('PENDING_SYNC');
+    expect(operation.syncStatus).toBe('PENDING');
 
     expect(projection.status).toBe('IN_PROGRESS');
     expect(projection.syncStatus).toBe('PENDING_SYNC');

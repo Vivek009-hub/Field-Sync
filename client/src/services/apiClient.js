@@ -113,6 +113,10 @@ export const apiClient = {
     return data.user;
   },
 
+  async fetchBootstrapSnapshot() {
+    return apiFetch('/api/sync/bootstrap', { method: 'GET' });
+  },
+
   async fetchAuthorizedJobs() {
     const data = await apiFetch('/api/jobs?limit=100', { method: 'GET' });
     return data.jobs || [];

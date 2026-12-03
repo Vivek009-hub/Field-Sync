@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   clearActiveAccountProfile,
   getActiveAccountProfile,
@@ -11,9 +11,11 @@ import { JobDetail } from './features/jobs/JobDetail.jsx';
 import { JobList } from './features/jobs/JobList.jsx';
 import { StatusBar } from './features/sync/StatusBar.jsx';
 import {
+  useJobOperations,
   useJobProjection,
   useJobProjections,
   useLastBootstrapAt,
+  useLastSyncAt,
   usePendingOperations,
   useUserDb,
 } from './hooks/useFieldSyncDb.js';
@@ -22,6 +24,11 @@ import {
   bootstrapSnapshotsIntoDb,
   createLocalEditService,
 } from './services/localEditService.js';
+import { createHttpSyncTransport } from './sync/httpSyncTransport.js';
+import { createQueueRepository } from './sync/queueRepo.js';
+import { createSyncEngine } from './sync/syncEngine.js';
+
+const ACTIVE_APP_SYNC_INTERVAL_MS = 30000;
 
 export function App() {
   const [user, setUser] = useState(null);
@@ -33,8 +40,8 @@ export function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [serverReachable, setServerReachable] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [bootstrapError, setBootstrapError] = useState(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState(null);
   const [storageInfo, setStorageInfo] = useState({
     persisted: false,
     persistSupported: false,
@@ -46,10 +53,92 @@ export function App() {
   const jobs = useJobProjections(db);
   const selectedJob = useJobProjection(db, selectedJobId || jobs[0]?.id || null);
   const allPendingOps = usePendingOperations(db);
-  const jobPendingOps = usePendingOperations(db, selectedJob?.id || null);
+  const jobOperations = useJobOperations(db, selectedJob?.id || null);
   const lastBootstrapAt = useLastBootstrapAt(db);
+  const lastSyncAt = useLastSyncAt(db);
 
-  const localEditService = useMemo(() => (db ? createLocalEditService(db) : null), [db]);
+  const rawLocalEditService = useMemo(() => (db ? createLocalEditService(db) : null), [db]);
+  const queueRepo = useMemo(() => (db ? createQueueRepository(db) : null), [db]);
+  const transport = useMemo(() => createHttpSyncTransport(), []);
+
+  const handleAuthRequired = useCallback(() => {
+    setUser(null);
+    setAuthMessage(
+      'Your session expired or was revoked. Sign in online to resume synchronization; pending local edits remain safely preserved.'
+    );
+  }, []);
+
+  const syncEngine = useMemo(() => {
+    if (!db || !user?.id) return null;
+    return createSyncEngine({
+      db,
+      userId: user.id,
+      transport,
+      onAuthRequired: handleAuthRequired,
+    });
+  }, [db, user?.id, transport, handleAuthRequired]);
+
+  const syncEngineRef = useRef(syncEngine);
+  syncEngineRef.current = syncEngine;
+
+  const triggerSync = useCallback(async (reason = 'manual') => {
+    const engine = syncEngineRef.current;
+    if (!engine) return null;
+    setIsSyncing(true);
+    setSyncError(null);
+    try {
+      const result = await engine.syncNow(reason);
+      if (result?.status === 'RETRYABLE_ERROR') {
+        setServerReachable(false);
+        setSyncError(result.error || 'Server unreachable; operations remain queued for retry.');
+      } else if (result?.status === 'SYNC_COMPLETE') {
+        setServerReachable(true);
+        setIsOfflineSession(false);
+      }
+      return result;
+    } catch (err) {
+      setSyncError(err?.message || 'Synchronization failed.');
+      return null;
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  // Wrap localEditService so post-edit triggers sync automatically when online
+  const localEditService = useMemo(() => {
+    if (!rawLocalEditService) return null;
+    const wrap =
+      (fn) =>
+      async (...args) => {
+        const res = await fn(...args);
+        if (navigator.onLine && serverReachable && !syncEngineRef.current?.isAuthPaused()) {
+          triggerSync('post_edit');
+        }
+        return res;
+      };
+    return {
+      updateJobStatus: wrap(rawLocalEditService.updateJobStatus.bind(rawLocalEditService)),
+      updateJobPriority: wrap(rawLocalEditService.updateJobPriority.bind(rawLocalEditService)),
+      assignWorkers: wrap(rawLocalEditService.assignWorkers.bind(rawLocalEditService)),
+      toggleChecklistItem: wrap(rawLocalEditService.toggleChecklistItem.bind(rawLocalEditService)),
+      addNote: wrap(rawLocalEditService.addNote.bind(rawLocalEditService)),
+    };
+  }, [rawLocalEditService, serverReachable, triggerSync]);
+
+  // Wrap queueRepo.retryOperation so manual retry also triggers sync if online
+  const interactiveQueueRepo = useMemo(() => {
+    if (!queueRepo) return null;
+    return {
+      ...queueRepo,
+      async retryOperation(operationId) {
+        const op = await queueRepo.retryOperation(operationId);
+        if (navigator.onLine && serverReachable && !syncEngineRef.current?.isAuthPaused()) {
+          triggerSync('manual');
+        }
+        return op;
+      },
+    };
+  }, [queueRepo, serverReachable, triggerSync]);
 
   const probeServer = useCallback(async () => {
     const healthy = await apiClient.checkServerHealth();
@@ -57,29 +146,16 @@ export function App() {
     return healthy;
   }, []);
 
-  const refreshBootstrap = useCallback(
-    async (targetUser, targetDb) => {
-      if (!targetUser || !targetDb) return;
-      setIsRefreshing(true);
-      setBootstrapError(null);
-      try {
-        const fetchedJobs = await apiClient.fetchAuthorizedJobs();
-        await bootstrapSnapshotsIntoDb(targetDb, fetchedJobs);
-        setServerReachable(true);
-        setIsOfflineSession(false);
-      } catch (err) {
-        if (err?.status === 401) {
-          setUser(null);
-          setAuthMessage('Your session expired. Sign in online to refresh; local pending edits remain safely preserved.');
-        } else {
-          setBootstrapError(err?.message || 'Unable to refresh snapshot from server.');
-        }
-      } finally {
-        setIsRefreshing(false);
-      }
-    },
-    []
-  );
+  const runBootstrap = useCallback(async (targetDb) => {
+    const boot = await apiClient.fetchBootstrapSnapshot();
+    await bootstrapSnapshotsIntoDb(targetDb, boot.jobs || [], boot.syncCursor ?? 0);
+  }, []);
+
+  // Recover any interrupted IN_FLIGHT operations on startup/account open
+  useEffect(() => {
+    if (!queueRepo) return;
+    queueRepo.recoverInterruptedInFlight().catch(() => {});
+  }, [queueRepo]);
 
   // Initial session & storage persistence setup
   useEffect(() => {
@@ -96,9 +172,13 @@ export function App() {
         const me = await apiClient.getMe();
         if (!active) return;
         await setActiveAccountProfile(me);
+        const userDb = getUserDatabase(me.id);
+        const cursorRow = await userDb.metadata.get('syncCursor');
+        if (!cursorRow) {
+          await runBootstrap(userDb);
+        }
         setUser(me);
         setIsOfflineSession(false);
-        await refreshBootstrap(me, getUserDatabase(me.id));
       } catch (err) {
         if (!active) return;
         if (err?.isNetworkError || !healthy) {
@@ -117,13 +197,23 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [probeServer, refreshBootstrap]);
+  }, [probeServer, runBootstrap]);
 
-  // Listen to browser online/offline hints, then verify real server reachability
+  // Sync on startup once authenticated & server reachable
   useEffect(() => {
-    const handleOnline = () => {
+    if (user && syncEngine && serverReachable && !isOfflineSession) {
+      triggerSync('startup');
+    }
+  }, [user, syncEngine, serverReachable, isOfflineSession, triggerSync]);
+
+  // Listen to browser online/offline hints, verify reachability, and trigger sync
+  useEffect(() => {
+    const handleOnline = async () => {
       setNavigatorOnline(true);
-      probeServer();
+      const healthy = await probeServer();
+      if (healthy && syncEngineRef.current && !syncEngineRef.current.isAuthPaused()) {
+        triggerSync('online');
+      }
     };
     const handleOffline = () => {
       setNavigatorOnline(false);
@@ -136,16 +226,32 @@ export function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [probeServer]);
+  }, [probeServer, triggerSync]);
+
+  // Active-app periodic sync timer (no background guarantee when app is closed)
+  useEffect(() => {
+    if (!user || !syncEngine) return undefined;
+    const timer = setInterval(() => {
+      if (navigator.onLine && serverReachable && !syncEngine.isAuthPaused()) {
+        triggerSync('timer');
+      }
+    }, ACTIVE_APP_SYNC_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [user, syncEngine, serverReachable, triggerSync]);
 
   async function handleLogin(email, password) {
     setAuthMessage(null);
+    setSyncError(null);
     const loggedInUser = await apiClient.login(email, password);
     await setActiveAccountProfile(loggedInUser);
+    const userDb = getUserDatabase(loggedInUser.id);
+    const cursorRow = await userDb.metadata.get('syncCursor');
+    if (!cursorRow) {
+      await runBootstrap(userDb);
+    }
     setServerReachable(true);
     setIsOfflineSession(false);
     setUser(loggedInUser);
-    await refreshBootstrap(loggedInUser, getUserDatabase(loggedInUser.id));
   }
 
   async function handleSignOut() {
@@ -158,6 +264,7 @@ export function App() {
     setUser(null);
     setSelectedJobId(null);
     setIsOfflineSession(false);
+    setSyncError(null);
   }
 
   if (authLoading) {
@@ -187,19 +294,20 @@ export function App() {
         isOfflineSession={isOfflineSession}
         pendingCount={allPendingOps.length}
         lastBootstrapAt={lastBootstrapAt}
+        lastSyncAt={lastSyncAt}
         storageInfo={storageInfo}
-        isRefreshing={isRefreshing}
-        onRefreshSnapshot={() => refreshBootstrap(user, db)}
+        isSyncing={isSyncing}
+        onSyncNow={() => triggerSync('manual')}
         onSignOut={handleSignOut}
       />
 
       <main className="mx-auto max-w-5xl px-4 py-6">
-        {bootstrapError && (
+        {syncError && (
           <div
             role="alert"
             className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
           >
-            {bootstrapError}
+            {syncError}
           </div>
         )}
 
@@ -218,9 +326,10 @@ export function App() {
           <div className="lg:col-span-7">
             <JobDetail
               job={selectedJob}
-              pendingOperations={jobPendingOps}
+              operations={jobOperations}
               user={user}
               localEditService={localEditService}
+              queueRepo={interactiveQueueRepo}
             />
           </div>
         </div>

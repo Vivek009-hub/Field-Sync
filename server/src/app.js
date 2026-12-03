@@ -9,14 +9,22 @@ import { requestIdMiddleware, requestLoggerMiddleware } from './middleware/reque
 import { createAssignmentRepository } from './repositories/assignmentRepo.js';
 import { createAuditRepository } from './repositories/auditRepo.js';
 import { createChangeFeedRepository } from './repositories/changeFeedRepo.js';
+import { createChecklistRepository } from './repositories/checklistRepo.js';
+import { createConflictRepository } from './repositories/conflictRepo.js';
 import { createFieldHistoryRepository } from './repositories/fieldHistoryRepo.js';
 import { createJobRepository } from './repositories/jobRepo.js';
+import { createNoteRepository } from './repositories/noteRepo.js';
+import { createOperationRepository } from './repositories/operationRepo.js';
 import { createUserRepository } from './repositories/userRepo.js';
 import { createAuthRouter } from './routes/authRoutes.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createJobsRouter } from './routes/jobRoutes.js';
+import { createSyncRouter } from './routes/syncRoutes.js';
 import { createAuthService } from './services/authService.js';
+import { createChecklistService } from './services/checklistService.js';
 import { createJobService } from './services/jobService.js';
+import { createNoteService } from './services/noteService.js';
+import { createSyncService } from './services/syncService.js';
 import { createLogger } from './utils/logger.js';
 
 export function createApp({ pool, config, logger = createLogger({ silent: config.isTest }), overrides = {} }) {
@@ -29,12 +37,37 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
   const auditRepo = overrides.auditRepo ?? createAuditRepository(pool);
   const fieldHistoryRepo = overrides.fieldHistoryRepo ?? createFieldHistoryRepository(pool);
   const changeFeedRepo = overrides.changeFeedRepo ?? createChangeFeedRepository(pool);
+  const checklistRepo = overrides.checklistRepo ?? createChecklistRepository(pool);
+  const noteRepo = overrides.noteRepo ?? createNoteRepository(pool);
+  const operationRepo = overrides.operationRepo ?? createOperationRepository(pool);
+  const conflictRepo = overrides.conflictRepo ?? createConflictRepository(pool);
 
   const authService =
     overrides.authService ?? createAuthService({ pool, config, userRepo, auditRepo });
   const jobService =
     overrides.jobService ??
     createJobService({ pool, jobRepo, assignmentRepo, userRepo, auditRepo, fieldHistoryRepo, changeFeedRepo });
+  const checklistService =
+    overrides.checklistService ??
+    createChecklistService({ pool, jobRepo, assignmentRepo, checklistRepo, auditRepo, fieldHistoryRepo, changeFeedRepo });
+  const noteService =
+    overrides.noteService ??
+    createNoteService({ pool, jobRepo, assignmentRepo, noteRepo, auditRepo, fieldHistoryRepo, changeFeedRepo });
+  const syncService =
+    overrides.syncService ??
+    createSyncService({
+      pool,
+      jobRepo,
+      checklistRepo,
+      assignmentRepo,
+      operationRepo,
+      conflictRepo,
+      auditRepo,
+      changeFeedRepo,
+      jobService,
+      checklistService,
+      noteService,
+    });
 
   const requireAuth = createAuthMiddleware({ config, userRepo });
   const loginRateLimiter = overrides.loginRateLimiter ?? createLoginRateLimiter(config);
@@ -68,6 +101,7 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
     createAuthRouter({ config, authService, requireAuth, loginRateLimiter })
   );
   app.use('/api/jobs', createJobsRouter({ jobService, requireAuth }));
+  app.use('/api/sync', createSyncRouter({ syncService, requireAuth }));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));

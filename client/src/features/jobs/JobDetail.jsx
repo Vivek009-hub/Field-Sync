@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
 
+const QUEUE_BADGE = {
+  PENDING: 'bg-amber-200 text-amber-950',
+  IN_FLIGHT: 'bg-sky-200 text-sky-950',
+  RETRY_WAIT: 'bg-orange-200 text-orange-950',
+  ACKNOWLEDGED: 'bg-emerald-200 text-emerald-950',
+  CONFLICT: 'bg-red-200 text-red-950',
+  FAILED: 'bg-rose-200 text-rose-950',
+  BLOCKED: 'bg-slate-300 text-slate-900',
+};
+
 function getAllowedNextStatuses(currentStatus, role) {
   const options = [];
   if (currentStatus === 'ASSIGNED') {
@@ -12,7 +22,7 @@ function getAllowedNextStatuses(currentStatus, role) {
   return options;
 }
 
-export function JobDetail({ job, pendingOperations, user, localEditService }) {
+export function JobDetail({ job, operations, user, localEditService, queueRepo }) {
   const [noteBody, setNoteBody] = useState('');
   const [saveFeedback, setSaveFeedback] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -27,6 +37,7 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
   }
 
   const nextStatuses = getAllowedNextStatuses(job.status, user.role);
+  const canEditPriority = user.role === 'ADMIN' || user.role === 'SUPERVISOR';
 
   async function runAtomicEdit(actionFn, successMessage) {
     setSaveError(null);
@@ -45,7 +56,15 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
   async function handleStatusChange(nextStatus) {
     await runAtomicEdit(
       () => localEditService.updateJobStatus(user, job.id, nextStatus),
-      `Status updated locally to ${nextStatus} and queued as PENDING_SYNC.`
+      `Status updated locally to ${nextStatus} and queued as PENDING.`
+    );
+  }
+
+  async function handlePriorityChange(nextPriority) {
+    if (nextPriority === job.priority) return;
+    await runAtomicEdit(
+      () => localEditService.updateJobPriority(user, job.id, nextPriority),
+      `Priority updated locally to ${nextPriority} and queued as PENDING.`
     );
   }
 
@@ -64,7 +83,15 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
     await runAtomicEdit(async () => {
       await localEditService.addNote(user, job.id, trimmed);
       setNoteBody('');
-    }, 'Inspection note saved locally and queued as PENDING_SYNC.');
+    }, 'Inspection note saved locally and queued as PENDING.');
+  }
+
+  async function handleManualRetry(operationId) {
+    if (!queueRepo) return;
+    await runAtomicEdit(
+      () => queueRepo.retryOperation(operationId),
+      `Operation ${operationId.slice(0, 8)} re-queued as PENDING with original payload preserved.`
+    );
   }
 
   return (
@@ -87,9 +114,13 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
             <span
               data-testid="detail-sync-status"
               className={`rounded-full px-3 py-1 font-semibold ${
-                job.syncStatus === 'PENDING_SYNC'
-                  ? 'bg-amber-100 text-amber-900'
-                  : 'bg-emerald-100 text-emerald-800'
+                job.syncStatus === 'CONFLICT_DETECTED'
+                  ? 'bg-red-100 text-red-900'
+                  : job.syncStatus === 'SYNC_FAILED'
+                    ? 'bg-rose-100 text-rose-900'
+                    : job.syncStatus === 'PENDING_SYNC' || job.syncStatus === 'SYNCING'
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-emerald-100 text-emerald-800'
               }`}
             >
               Sync State: {job.syncStatus} ({job.pendingOpCount} pending)
@@ -140,9 +171,9 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
         </div>
       )}
 
-      <div>
-        <h3 className="text-sm font-semibold text-slate-900">Status Controls</h3>
-        <div className="mt-2 flex flex-wrap gap-2">
+      <div className="space-y-3">
+        <h3 className="text-sm font-semibold text-slate-900">Status &amp; Metadata Controls</h3>
+        <div className="flex flex-wrap items-center gap-2">
           {nextStatuses.length > 0 ? (
             nextStatuses.map((opt) => (
               <button
@@ -159,6 +190,26 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
             <p className="text-xs text-slate-500">
               No further status transitions permitted for your role in state {job.status}.
             </p>
+          )}
+
+          {canEditPriority && (
+            <div className="ml-auto flex items-center gap-2">
+              <label htmlFor="job-priority-select" className="text-xs font-medium text-slate-700">
+                Priority:
+              </label>
+              <select
+                id="job-priority-select"
+                value={job.priority}
+                disabled={saving}
+                onChange={(e) => handlePriorityChange(e.target.value)}
+                className="min-h-10 rounded-md border border-slate-400 px-2 py-1 text-xs text-slate-900"
+              >
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="CRITICAL">CRITICAL</option>
+              </select>
+            </div>
           )}
         </div>
       </div>
@@ -247,23 +298,64 @@ export function JobDetail({ job, pendingOperations, user, localEditService }) {
 
       <div className="border-t border-slate-200 pt-4">
         <h3 className="text-sm font-semibold text-slate-900">
-          Local Draft Operation Queue ({pendingOperations.length})
+          Operation Queue Inspector ({operations.length})
         </h3>
-        {pendingOperations.length ? (
-          <ul data-testid="operation-queue-list" className="mt-2 space-y-1.5 text-xs">
-            {pendingOperations.map((op) => (
-              <li
-                key={op.operationId}
-                className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-100 px-3 py-2 font-mono text-slate-700"
-              >
-                <span>
-                  #{op.localSeq} {op.operationType} (base v{op.baseVersion})
-                </span>
-                <span className="rounded bg-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                  {op.syncStatus}
-                </span>
-              </li>
-            ))}
+        {operations.length ? (
+          <ul data-testid="operation-queue-list" className="mt-2 space-y-2 text-xs">
+            {operations.map((op) => {
+              const canRetry =
+                op.syncStatus === 'FAILED' || op.syncStatus === 'RETRY_WAIT';
+              return (
+                <li
+                  key={op.operationId}
+                  data-testid={`queue-op-${op.operationId}`}
+                  className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-slate-700"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900">
+                      #{op.localSeq} {op.operationType} [{op.operationId.slice(0, 8)}]
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          QUEUE_BADGE[op.syncStatus] || 'bg-slate-200 text-slate-900'
+                        }`}
+                      >
+                        {op.syncStatus}
+                      </span>
+                      {canRetry && (
+                        <button
+                          type="button"
+                          onClick={() => handleManualRetry(op.operationId)}
+                          className="rounded bg-sky-700 px-2 py-0.5 text-[11px] font-sans font-semibold text-white hover:bg-sky-600"
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                    <span>
+                      Base:{' '}
+                      {op.baseVersion !== null && op.baseVersion !== undefined
+                        ? `v${op.baseVersion}`
+                        : 'Pending predecessor ack'}
+                    </span>
+                    <span>Attempts: {op.attemptCount ?? 0}</span>
+                    {op.payloadLocked && <span>Payload Locked</span>}
+                    {op.predecessorOperationId && (
+                      <span>After: {op.predecessorOperationId.slice(0, 8)}</span>
+                    )}
+                    {op.nextAttemptAt && (
+                      <span>Next retry: {new Date(op.nextAttemptAt).toLocaleTimeString()}</span>
+                    )}
+                  </div>
+                  {op.lastError && (
+                    <p className="mt-1 font-sans text-[11px] text-rose-700">{op.lastError}</p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="mt-1 text-xs text-slate-500">

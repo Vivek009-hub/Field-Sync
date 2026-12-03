@@ -1,6 +1,6 @@
 # FieldSync — API & Naming Conventions
 
-> **Phase 1 Update** — Health, Auth, and Core Job endpoints below are **implemented in Phase 1** (`server/`). Sync, conflict-resolution, and attachment endpoints remain **PLANNED / NOT IMPLEMENTED** for Phases 5–7.
+> **Phase 5 Update** — Health, Auth, Core Job, and Bidirectional Sync endpoints (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`) below are **implemented**. Conflict-resolution and attachment endpoints remain **PLANNED / NOT IMPLEMENTED** for Phases 6–7.
 
 ---
 
@@ -175,11 +175,12 @@ All cookie-authenticated mutating requests (`POST`, `PATCH`, `DELETE`, except `/
 }
 ```
 
-### 2.4 Synchronization (Planned: Phase 5)
-| Method | Path | Auth / Role | Purpose |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/sync` | Authenticated | Push a batch of targeted client operations. Validates each operation transactionally, enforces `operationId` idempotency, detects conflicts, and returns per-operation outcomes (`APPLIED`, `CONFLICT`, `REJECTED_PERMANENT`). |
-| `GET` | `/api/sync/changes` | Authenticated | Pull incremental server changes committed after `?cursor=<seq>` scoped to jobs the user is authorized to view, returning `changes[]` and `nextCursor`. |
+### 2.4 Synchronization (Implemented: Phase 5)
+| Method | Path | Auth / Role | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/sync/push` *(alias `/api/sync`)* | Authenticated + CSRF | `200`, `400`, `401`, `403`, `500` | Push bounded batch (`1..25` operations). Claims unique `operationId` transactionally via advisory lock + unique constraint, validates actor & payload hash, applies shared domain mutation or creates conservative conflict, and returns per-operation outcomes (`APPLIED`, `CONFLICT`, `REJECTED_PERMANENT`). |
+| `GET` | `/api/sync/pull` *(alias `/api/sync/changes`)* | Authenticated | `200`, `400`, `401` | Pull paginated (`1..100`) authorized `change_feed` events after `?cursor=<seq>`, hydrated `snapshots`, `nextCursor`, `hasMore`, and `requiresRebootstrap`. |
+| `GET` | `/api/sync/bootstrap` | Authenticated | `200`, `401` | Consistent `REPEATABLE READ` snapshot of authorized jobs + `syncCursor` + `minRetainedSeq`. |
 
 ### 2.5 Conflict Review & Resolution (Planned: Phase 6)
 | Method | Path | Auth / Role | Purpose |
@@ -198,6 +199,6 @@ Attachment endpoints will be finalized in Phase 7 alongside the object-storage a
 
 ## 3. Open Decisions
 
-1. **Direct REST `PATCH /api/jobs/:id` vs. Sync-Only Mutations:** Confirm in Phase 1/5 whether Supervisor web edits go through `PATCH /api/jobs/:id` (with `If-Match` / `version` check) or also funnel through `POST /api/sync` for unified `operations` + `field_history` tracking.
-2. **Bootstrap Endpoint Separation:** Decide in Phase 5 whether `GET /api/jobs` handles initial offline cache bootstrap or if a dedicated `GET /api/sync/bootstrap` endpoint returns jobs + checklist items + notes + initial `syncCursor` in one consistent snapshot transaction.
-3. **Pagination Style for `GET /api/jobs`:** Standardize offset (`page`/`limit`) vs. keyset cursor pagination before Phase 1.
+1. **Direct REST `PATCH /api/jobs/:id` vs. Sync-Only Mutations (Resolved in Phase 5):** Both direct REST mutations and `POST /api/sync/push` route through shared transactional domain services (`jobService`, `checklistService`, `noteService`) ensuring identical RBAC, version checks, `field_history`, `audit_logs`, and `change_feed` emissions.
+2. **Bootstrap Endpoint Separation (Resolved in Phase 5):** Dedicated `GET /api/sync/bootstrap` returns authorized jobs + `syncCursor` + `minRetainedSeq` inside a single `REPEATABLE READ` PostgreSQL snapshot transaction.
+3. **Pagination Style (Resolved):** `GET /api/jobs` uses `limit`/`offset` for initial lists; `GET /api/sync/pull` uses monotonic `cursor` (`change_feed.seq`) + `limit` + `hasMore`.

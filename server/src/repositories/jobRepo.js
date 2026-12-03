@@ -199,6 +199,14 @@ export function createJobRepository(pool) {
       );
     },
 
+    async findByIdIncludingDeletedForUpdate(id, client) {
+      const { rows } = await client.query(
+        `SELECT * FROM jobs WHERE id = $1 FOR UPDATE`,
+        [id]
+      );
+      return rows[0] ? mapJobRow(rows[0], []) : null;
+    },
+
     async findByIdForUpdate(id, client) {
       const { rows } = await client.query(
         `SELECT * FROM jobs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,

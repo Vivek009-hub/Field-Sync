@@ -13,9 +13,10 @@ export function StatusBar({
   isOfflineSession,
   pendingCount,
   lastBootstrapAt,
+  lastSyncAt,
   storageInfo,
-  isRefreshing,
-  onRefreshSnapshot,
+  isSyncing,
+  onSyncNow,
   onSignOut,
 }) {
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -80,11 +81,12 @@ export function StatusBar({
 
             <button
               type="button"
-              onClick={onRefreshSnapshot}
-              disabled={isRefreshing || !serverReachable}
-              className="min-h-10 rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+              data-testid="sync-now-button"
+              onClick={onSyncNow}
+              disabled={isSyncing || !serverReachable}
+              className="min-h-10 rounded-md bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isRefreshing ? 'Refreshing...' : 'Refresh Snapshot'}
+              {isSyncing ? 'Syncing...' : 'Sync Now'}
             </button>
 
             <button
@@ -99,8 +101,12 @@ export function StatusBar({
 
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
           <span>
-            Last bootstrap:{' '}
-            {lastBootstrapAt ? new Date(lastBootstrapAt).toLocaleString() : 'Not yet synced'}
+            Last sync:{' '}
+            {lastSyncAt
+              ? new Date(lastSyncAt).toLocaleString()
+              : lastBootstrapAt
+                ? new Date(lastBootstrapAt).toLocaleString()
+                : 'Not yet synced'}
           </span>
           <span data-testid="storage-status">
             Local Storage:{' '}

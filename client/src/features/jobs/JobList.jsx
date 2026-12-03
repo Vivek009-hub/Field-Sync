@@ -51,13 +51,17 @@ export function JobList({ jobs, selectedJobId, onSelectJob }) {
                   </span>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      job.syncStatus === 'PENDING_SYNC'
-                        ? 'bg-amber-100 text-amber-900'
-                        : 'bg-emerald-50 text-emerald-700'
+                      job.syncStatus === 'CONFLICT_DETECTED'
+                        ? 'bg-red-100 text-red-900'
+                        : job.syncStatus === 'SYNC_FAILED'
+                          ? 'bg-rose-100 text-rose-900'
+                          : job.syncStatus === 'PENDING_SYNC' || job.syncStatus === 'SYNCING'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-emerald-50 text-emerald-700'
                     }`}
                   >
-                    {job.syncStatus === 'PENDING_SYNC'
-                      ? `PENDING_SYNC (${job.pendingOpCount})`
+                    {job.pendingOpCount > 0
+                      ? `${job.syncStatus} (${job.pendingOpCount})`
                       : 'SYNCED'}
                   </span>
                 </div>

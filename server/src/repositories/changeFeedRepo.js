@@ -65,9 +65,12 @@ export function createChangeFeedRepository(pool) {
           requiresRebootstrap: true,
           minRetainedSeq,
           nextCursor: lastSeq,
+          hasMore: false,
           changes: [],
         };
       }
+
+      const fetchLimit = limit + 1;
 
       if (actor.role === 'FIELD_WORKER') {
         const { rows } = await client.query(
@@ -89,11 +92,13 @@ export function createChangeFeedRepository(pool) {
              )
            ORDER BY cf.seq ASC
            LIMIT $3`,
-          [cursor, actor.id, limit]
+          [cursor, actor.id, fetchLimit]
         );
-        const changes = rows.map(mapFeedRow);
-        const nextCursor = changes.length ? changes[changes.length - 1].seq : lastSeq;
-        return { requiresRebootstrap: false, minRetainedSeq, nextCursor, changes };
+        const hasMore = rows.length > limit;
+        const pageRows = hasMore ? rows.slice(0, limit) : rows;
+        const changes = pageRows.map(mapFeedRow);
+        const nextCursor = hasMore ? changes[changes.length - 1].seq : Math.max(cursor, lastSeq);
+        return { requiresRebootstrap: false, minRetainedSeq, nextCursor, hasMore, changes };
       }
 
       const { rows } = await client.query(
@@ -103,11 +108,13 @@ export function createChangeFeedRepository(pool) {
            AND cf.change_type <> 'ACCESS_REVOKED'
          ORDER BY cf.seq ASC
          LIMIT $2`,
-        [cursor, limit]
+        [cursor, fetchLimit]
       );
-      const changes = rows.map(mapFeedRow);
-      const nextCursor = changes.length ? changes[changes.length - 1].seq : lastSeq;
-      return { requiresRebootstrap: false, minRetainedSeq, nextCursor, changes };
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      const changes = pageRows.map(mapFeedRow);
+      const nextCursor = hasMore ? changes[changes.length - 1].seq : Math.max(cursor, lastSeq);
+      return { requiresRebootstrap: false, minRetainedSeq, nextCursor, hasMore, changes };
     },
 
     async advanceRetentionFloor(newMinRetainedSeq, client = pool) {

@@ -59,7 +59,9 @@ export function getOrCreateDeviceId() {
 
 /**
  * Returns an account-partitioned Dexie database: fieldsync_db_<userId>.
- * Guarantees strict isolation between multiple users sharing a device.
+ * Version 2 adds syncLocks (for transactional multi-tab lease fallback),
+ * queue state indexing (predecessorOperationId, nextAttemptAt), and upgrades
+ * any Phase 3 PENDING_SYNC draft operations to PENDING.
  */
 export function getUserDatabase(userId) {
   if (!userId) {
@@ -77,6 +79,31 @@ export function getUserDatabase(userId) {
     attachments: 'id, jobId, operationId, uploadStatus, createdAt',
     metadata: 'key',
   });
+
+  db.version(2)
+    .stores({
+      canonicalJobs: 'id, status, priority, updatedAt',
+      jobProjections: 'id, status, priority, localUpdatedAt',
+      operations:
+        'operationId, entityId, jobId, entityType, syncStatus, predecessorOperationId, nextAttemptAt, localSeq, createdAt',
+      attachments: 'id, jobId, operationId, uploadStatus, createdAt',
+      metadata: 'key',
+      syncLocks: 'key',
+    })
+    .upgrade(async (tx) => {
+      await tx
+        .table('operations')
+        .toCollection()
+        .modify((op) => {
+          if (op.syncStatus === 'PENDING_SYNC' || !op.syncStatus) {
+            op.syncStatus = 'PENDING';
+          }
+          if (op.attemptCount === undefined) op.attemptCount = 0;
+          if (op.nextAttemptAt === undefined) op.nextAttemptAt = null;
+          if (op.payloadLocked === undefined) op.payloadLocked = false;
+          if (op.lastError === undefined) op.lastError = null;
+        });
+    });
 
   userDbCache.set(userId, db);
   return db;

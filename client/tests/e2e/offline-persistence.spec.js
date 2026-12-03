@@ -50,10 +50,15 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
       await context1.setOffline(true);
       await expect(page1.getByTestId('connectivity-badge')).toContainText('Offline');
 
-      // 3. Make offline edits (status, checklist item, note)
+      // 3. Make offline edits (chained status edits, checklist item, note)
       await page1.getByRole('button', { name: /Start Inspection/i }).click();
       await expect(page1.getByTestId('persistence-success-banner')).toBeVisible();
       await expect(page1.getByTestId('detail-business-status')).toContainText('IN_PROGRESS');
+
+      // Chained same-job offline edit -> waits on predecessor with Pending predecessor ack
+      await page1.getByRole('button', { name: /Complete Inspection/i }).click();
+      await expect(page1.getByTestId('detail-business-status')).toContainText('COMPLETED');
+      await expect(page1.getByTestId('operation-queue-list')).toContainText('Pending predecessor ack');
 
       const firstCheckbox = page1.locator('input[type="checkbox"]').first();
       await firstCheckbox.click();
@@ -62,14 +67,14 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
       await page1.getByLabel('Add inspection note').fill('Offline gasket pressure verified at 44 PSI.');
       await page1.getByRole('button', { name: 'Save Note Locally' }).click();
 
-      await expect(page1.getByTestId('pending-count-badge')).toContainText('3 Pending Changes');
-      await expect(page1.getByTestId('detail-sync-status')).toContainText('PENDING_SYNC (3 pending)');
+      await expect(page1.getByTestId('pending-count-badge')).toContainText('4 Pending Changes');
+      await expect(page1.getByTestId('detail-sync-status')).toContainText('PENDING_SYNC (4 pending)');
 
       // 4. Reload page while STILL OFFLINE (tests Service Worker app-shell cache + IndexedDB restore)
       await page1.reload({ waitUntil: 'domcontentloaded' });
       await expect(page1.getByTestId('detail-job-title')).toContainText('Quarterly Turbine Valve Inspection');
-      await expect(page1.getByTestId('detail-business-status')).toContainText('IN_PROGRESS');
-      await expect(page1.getByTestId('pending-count-badge')).toContainText('3 Pending Changes');
+      await expect(page1.getByTestId('detail-business-status')).toContainText('COMPLETED');
+      await expect(page1.getByTestId('pending-count-badge')).toContainText('4 Pending Changes');
       await expect(page1.getByText('Offline gasket pressure verified at 44 PSI.')).toBeVisible();
 
       // 5. Simulate failed IndexedDB transaction / QuotaExceededError and ensure NO false saved status
@@ -85,7 +90,7 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
 
       await expect(page1.getByTestId('persistence-error-banner')).toContainText('quota exceeded');
       await expect(page1.getByTestId('persistence-success-banner')).toHaveCount(0);
-      await expect(page1.getByTestId('pending-count-badge')).toContainText('3 Pending Changes');
+      await expect(page1.getByTestId('pending-count-badge')).toContainText('4 Pending Changes');
 
       await page1.evaluate(() => {
         delete window.__FIELDSYNC_INJECT_IDB_ERROR__;
@@ -102,15 +107,15 @@ test.describe('Phase 3 PWA Offline Persistence & Account Isolation (Real Server 
       await page2.goto('http://127.0.0.1:4173');
 
       await expect(page2.getByTestId('detail-job-title')).toContainText('Quarterly Turbine Valve Inspection');
-      await expect(page2.getByTestId('detail-business-status')).toContainText('IN_PROGRESS');
-      await expect(page2.getByTestId('pending-count-badge')).toContainText('3 Pending Changes');
+      await expect(page2.getByTestId('detail-business-status')).toContainText('COMPLETED');
+      await expect(page2.getByTestId('pending-count-badge')).toContainText('4 Pending Changes');
       await expect(page2.getByText('Offline gasket pressure verified at 44 PSI.')).toBeVisible();
 
-      // 7. Reconnect online, test sign-out safeguard & account isolation with worker2
-      await context2.setOffline(false);
+      // 7. Test sign-out safeguard while pending ops exist, then reconnect for worker2 account isolation
       await page2.getByRole('button', { name: 'Sign Out' }).click();
-      await expect(page2.getByText(/You have 3 un-synced offline operations/i)).toBeVisible();
+      await expect(page2.getByText(/You have 4 un-synced offline operations/i)).toBeVisible();
       await page2.getByRole('button', { name: /Keep Pending Changes & Sign Out/i }).click();
+      await context2.setOffline(false);
 
       // Sign in as worker2 (unassigned to worker1's job)
       await page2.getByLabel('Email address').fill('worker2@fieldsync.local');
