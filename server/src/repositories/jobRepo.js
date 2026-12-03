@@ -1,4 +1,4 @@
-function mapJobRow(row, assignees = []) {
+function mapJobRow(row, assignees = [], checklistItems = [], notes = []) {
   if (!row) return null;
   return {
     id: row.id,
@@ -17,6 +17,8 @@ function mapJobRow(row, assignees = []) {
     deletedAt: row.deleted_at,
     deletedBy: row.deleted_by,
     assignees,
+    checklistItems,
+    notes,
   };
 }
 
@@ -56,54 +58,145 @@ export function createJobRepository(pool) {
       const { rows } = await client.query(
         `SELECT j.*,
                 COALESCE(
-                  json_agg(
-                    json_build_object(
-                      'userId', u.id,
-                      'name', u.name,
-                      'email', u.email,
-                      'assignedAt', ja.assigned_at
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'userId', u.id,
+                        'name', u.name,
+                        'email', u.email,
+                        'assignedAt', ja.assigned_at
+                      )
+                      ORDER BY ja.assigned_at ASC
                     )
-                    ORDER BY ja.assigned_at ASC
-                  ) FILTER (WHERE ja.is_active = true AND u.id IS NOT NULL),
+                    FROM job_assignments ja
+                    JOIN users u ON u.id = ja.user_id
+                    WHERE ja.job_id = j.id AND ja.is_active = true
+                  ),
                   '[]'::json
-                ) AS assignees
+                ) AS assignees,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', jci.id,
+                        'jobId', jci.job_id,
+                        'description', jci.description,
+                        'sortOrder', jci.sort_order,
+                        'isCompleted', jci.is_completed,
+                        'completedBy', jci.completed_by,
+                        'completedAt', jci.completed_at,
+                        'version', jci.version,
+                        'updatedAt', jci.updated_at
+                      )
+                      ORDER BY jci.sort_order ASC, jci.created_at ASC
+                    )
+                    FROM job_checklist_items jci
+                    WHERE jci.job_id = j.id AND jci.deleted_at IS NULL
+                  ),
+                  '[]'::json
+                ) AS checklist_items,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', n.id,
+                        'jobId', n.job_id,
+                        'authorId', n.author_id,
+                        'body', n.body,
+                        'clientNoteId', n.client_note_id,
+                        'version', n.version,
+                        'createdAt', n.created_at
+                      )
+                      ORDER BY n.created_at ASC
+                    )
+                    FROM notes n
+                    WHERE n.job_id = j.id AND n.deleted_at IS NULL
+                  ),
+                  '[]'::json
+                ) AS notes
          FROM jobs j
-         LEFT JOIN job_assignments ja ON ja.job_id = j.id AND ja.is_active = true
-         LEFT JOIN users u ON u.id = ja.user_id
          WHERE ${conditions.join(' AND ')}
-         GROUP BY j.id
          ORDER BY j.created_at DESC
          LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         params
       );
 
-      return rows.map((r) => mapJobRow(r, r.assignees || []));
+      return rows.map((r) =>
+        mapJobRow(r, r.assignees || [], r.checklist_items || [], r.notes || [])
+      );
     },
 
     async findById(id, client = pool) {
       const { rows } = await client.query(
         `SELECT j.*,
                 COALESCE(
-                  json_agg(
-                    json_build_object(
-                      'userId', u.id,
-                      'name', u.name,
-                      'email', u.email,
-                      'assignedAt', ja.assigned_at
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'userId', u.id,
+                        'name', u.name,
+                        'email', u.email,
+                        'assignedAt', ja.assigned_at
+                      )
+                      ORDER BY ja.assigned_at ASC
                     )
-                    ORDER BY ja.assigned_at ASC
-                  ) FILTER (WHERE ja.is_active = true AND u.id IS NOT NULL),
+                    FROM job_assignments ja
+                    JOIN users u ON u.id = ja.user_id
+                    WHERE ja.job_id = j.id AND ja.is_active = true
+                  ),
                   '[]'::json
-                ) AS assignees
+                ) AS assignees,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', jci.id,
+                        'jobId', jci.job_id,
+                        'description', jci.description,
+                        'sortOrder', jci.sort_order,
+                        'isCompleted', jci.is_completed,
+                        'completedBy', jci.completed_by,
+                        'completedAt', jci.completed_at,
+                        'version', jci.version,
+                        'updatedAt', jci.updated_at
+                      )
+                      ORDER BY jci.sort_order ASC, jci.created_at ASC
+                    )
+                    FROM job_checklist_items jci
+                    WHERE jci.job_id = j.id AND jci.deleted_at IS NULL
+                  ),
+                  '[]'::json
+                ) AS checklist_items,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'id', n.id,
+                        'jobId', n.job_id,
+                        'authorId', n.author_id,
+                        'body', n.body,
+                        'clientNoteId', n.client_note_id,
+                        'version', n.version,
+                        'createdAt', n.created_at
+                      )
+                      ORDER BY n.created_at ASC
+                    )
+                    FROM notes n
+                    WHERE n.job_id = j.id AND n.deleted_at IS NULL
+                  ),
+                  '[]'::json
+                ) AS notes
          FROM jobs j
-         LEFT JOIN job_assignments ja ON ja.job_id = j.id AND ja.is_active = true
-         LEFT JOIN users u ON u.id = ja.user_id
-         WHERE j.id = $1 AND j.deleted_at IS NULL
-         GROUP BY j.id`,
+         WHERE j.id = $1 AND j.deleted_at IS NULL`,
         [id]
       );
       if (!rows[0]) return null;
-      return mapJobRow(rows[0], rows[0].assignees || []);
+      return mapJobRow(
+        rows[0],
+        rows[0].assignees || [],
+        rows[0].checklist_items || [],
+        rows[0].notes || []
+      );
     },
 
     async findByIdForUpdate(id, client) {
