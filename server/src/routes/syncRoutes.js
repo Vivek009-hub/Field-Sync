@@ -38,6 +38,7 @@ export function createSyncRouter({ syncService, requireAuth }) {
       }
 
       const result = await syncService.pushBatch(req.user, parsed.data.operations);
+      res.locals.operationIds = result.results.map((r) => r.operationId);
       return res.status(200).json(result);
     } catch (err) {
       return next(err);

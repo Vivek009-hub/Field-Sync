@@ -1,6 +1,6 @@
 # FieldSync — API & Naming Conventions
 
-> **Phase 7 Update** — Health, Auth, Core Job, Bidirectional Sync (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`), Conflict Review & Resolution (`/api/conflicts`, `/api/conflicts/:id`, `/api/conflicts/:id/resolve`), and Reliable Attachments (`/api/attachments/*`) endpoints below are **implemented**.
+> **Phase 9 Update** — Health, Auth & Admin User Management (`/api/auth/users*`), Core Job, Bidirectional Sync, Conflict Review & Resolution, and Reliable Attachments endpoints below are **implemented**.
 
 ---
 
@@ -65,6 +65,8 @@ All cookie-authenticated mutating requests (`POST`, `PATCH`, `DELETE`, except `/
 | `POST` | `/api/auth/logout` | Authenticated + CSRF | `204`, `401`, `403` | Clear auth and CSRF cookies. |
 | `POST` | `/api/auth/register` | `ADMIN` only + CSRF | `201`, `400`, `401`, `403`, `409` | Create user account and assign role (`ADMIN`, `SUPERVISOR`, `FIELD_WORKER`). |
 | `GET` | `/api/auth/me` | Authenticated | `200`, `401` | Return current authenticated user profile and role. |
+| `GET` | `/api/auth/users` | `ADMIN`, `SUPERVISOR` | `200`, `401`, `403` | List accounts (`ADMIN` sees all users with optional `?role=`; `SUPERVISOR` sees active `FIELD_WORKER` accounts for job assignment). |
+| `PATCH` | `/api/auth/users/:id` | `ADMIN` only + CSRF | `200`, `400`, `401`, `403`, `404` | Update user `role` or `isActive` status inside a PostgreSQL transaction with `USER_UPDATED` audit logging (forbids self-deactivation). |
 
 ### 2.3 Jobs & Assignments (Implemented: Phase 1)
 | Method | Path | Auth / Role | Status Codes | Purpose |

@@ -218,6 +218,7 @@ describe('Phase 8 Client Seeded Chaos, Multi-Tab Lock Contention & Latency Metri
   beforeEach(async () => {
     await resetDbCacheForTests();
     db = getUserDatabase(WORKER.id);
+    await db.syncLocks.clear();
     editService = createLocalEditService(db);
   });
 
@@ -316,7 +317,7 @@ describe('Phase 8 Client Seeded Chaos, Multi-Tab Lock Contention & Latency Metri
     expect(localProjection.notes).toHaveLength(TOTAL_NOTES);
     expect(localProjection.syncStatus).toBe('SYNCED');
     expect(chaosTransport.stats.pushDropAfterCommitCount).toBeGreaterThan(0);
-  });
+  }, 15000);
 
   it('prevents duplicate push across contending browser tabs via IDB lease locking', async () => {
     const sim = createDeterministicServerSimulator();

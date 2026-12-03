@@ -15,6 +15,9 @@ export default defineConfig({
       url: 'http://127.0.0.1:4000/api/ready',
       reuseExistingServer: !process.env.CI,
       timeout: 20000,
+      env: {
+        LOGIN_RATE_LIMIT_MAX: '200',
+      },
     },
     {
       command: 'npx vite preview --host 127.0.0.1 --port 4173',

@@ -1,5 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AttachmentSection } from '../attachments/AttachmentSection.jsx';
+
+function readNoteDraft(userId, jobId) {
+  if (!userId || !jobId || typeof window === 'undefined') return '';
+  try {
+    return window.sessionStorage.getItem(`fieldsync_note_draft_${userId}_${jobId}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeNoteDraft(userId, jobId, text) {
+  if (!userId || !jobId || typeof window === 'undefined') return;
+  try {
+    const key = `fieldsync_note_draft_${userId}_${jobId}`;
+    if (text) {
+      window.sessionStorage.setItem(key, text);
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage restriction in private windows
+  }
+}
 
 const QUEUE_BADGE = {
   PENDING: 'bg-amber-200 text-amber-950',
@@ -33,11 +56,18 @@ export function JobDetail({
   onCaptureAttachment,
   onRetryAttachment,
   onDiscardAttachment,
+  onBackToList = null,
 }) {
   const [noteBody, setNoteBody] = useState('');
   const [saveFeedback, setSaveFeedback] = useState(null);
   const [saveError, setSaveError] = useState(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setNoteBody(readNoteDraft(user?.id, job?.id));
+    setSaveFeedback(null);
+    setSaveError(null);
+  }, [user?.id, job?.id]);
 
   if (!job) {
     return (
@@ -94,6 +124,7 @@ export function JobDetail({
     await runAtomicEdit(async () => {
       await localEditService.addNote(user, job.id, trimmed);
       setNoteBody('');
+      writeNoteDraft(user?.id, job.id, '');
     }, 'Inspection note saved locally and queued as PENDING.');
   }
 
@@ -114,11 +145,29 @@ export function JobDetail({
   }
 
   return (
-    <section className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
+    <section
+      aria-labelledby="detail-job-title-heading"
+      className="space-y-6 rounded-xl border border-slate-200 bg-white p-5"
+    >
+      {onBackToList && (
+        <div className="lg:hidden">
+          <button
+            type="button"
+            onClick={onBackToList}
+            className="min-h-10 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+          >
+            &larr; Back to Jobs List
+          </button>
+        </div>
+      )}
       <div className="border-b border-slate-200 pb-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 data-testid="detail-job-title" className="text-xl font-bold text-slate-900">
+            <h2
+              id="detail-job-title-heading"
+              data-testid="detail-job-title"
+              className="text-xl font-bold text-slate-900"
+            >
               {job.title}
             </h2>
             <p className="mt-1 text-sm text-slate-600">{job.description || 'No description'}</p>
@@ -301,7 +350,11 @@ export function JobDetail({
             rows={3}
             required
             value={noteBody}
-            onChange={(e) => setNoteBody(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setNoteBody(val);
+              writeNoteDraft(user?.id, job.id, val);
+            }}
             placeholder="Record equipment observations or measurements..."
             className="block w-full rounded-lg border border-slate-400 p-3 text-sm text-slate-900"
           />

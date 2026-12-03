@@ -67,6 +67,28 @@ export function useJobAttachments(db, jobId) {
   );
 }
 
+export function useAllOperations(db) {
+  return useLiveQuery(
+    async () => {
+      if (!db) return [];
+      return db.operations.orderBy('localSeq').toArray();
+    },
+    [db],
+    []
+  );
+}
+
+export function useAllAttachments(db) {
+  return useLiveQuery(
+    async () => {
+      if (!db) return [];
+      return db.attachments.orderBy('localSeq').toArray();
+    },
+    [db],
+    []
+  );
+}
+
 export function useLastBootstrapAt(db) {
   return useLiveQuery(
     async () => {

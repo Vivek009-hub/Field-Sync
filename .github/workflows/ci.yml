@@ -1,0 +1,139 @@
+name: FieldSync CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  server-tests:
+    name: Server Migrations & PostgreSQL Integration Suite
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env:
+          POSTGRES_DB: fieldsync_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fieldsync_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d fieldsync_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    defaults:
+      run:
+        working-directory: server
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:fieldsync_ci_password@127.0.0.1:5432/fieldsync_test
+      TEST_DATABASE_URL: postgresql://postgres:fieldsync_ci_password@127.0.0.1:5432/fieldsync_test
+      JWT_SECRET: ci_test_secret_key_must_be_at_least_32_characters_long_0001
+      CORS_ORIGINS: http://127.0.0.1:4173,http://localhost:5173
+      DEV_SEED_PASSWORD: FieldSyncDev!2026
+      COOKIE_SECURE: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Syntax check server sources
+        run: node --check src/server.js && node --check src/app.js && node --check src/config/env.js
+      - name: Run PostgreSQL test migrations
+        run: npm run migrate:test
+      - name: Run full server integration & reliability suites
+        run: npm test
+
+  client-tests-and-build:
+    name: Client Unit, Chaos, UI Tests & Production Build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: client
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - name: Run Vitest unit, reliability & UI suites
+        run: npm test
+      - name: Build production PWA bundle
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-dist
+          path: client/dist
+          retention-days: 7
+
+  e2e-tests:
+    name: Full-Stack Playwright E2E Suite
+    needs: [server-tests, client-tests-and-build]
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env:
+          POSTGRES_DB: fieldsync_dev
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fieldsync_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d fieldsync_dev"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgresql://postgres:fieldsync_ci_password@127.0.0.1:5432/fieldsync_dev
+      JWT_SECRET: ci_test_secret_key_must_be_at_least_32_characters_long_0001
+      CORS_ORIGINS: http://127.0.0.1:4173,http://localhost:4173
+      DEV_SEED_PASSWORD: FieldSyncDev!2026
+      COOKIE_SECURE: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+      - run: npm ci
+        working-directory: server
+      - run: npm ci
+        working-directory: client
+      - name: Download built client bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: client-dist
+          path: client/dist
+      - name: Migrate & seed PostgreSQL dev DB for E2E
+        working-directory: server
+        run: npm run migrate && npm run seed
+      - name: Install Playwright Chromium browser
+        working-directory: client
+        run: npx playwright install chromium --with-deps
+      - name: Run full Playwright E2E regression & demo suites
+        working-directory: client
+        run: npm run test:e2e
+
+  deploy-gate:
+    name: Release Readiness Gate (No Auto-Deploy Without Environment Approval)
+    needs: [server-tests, client-tests-and-build, e2e-tests]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "All CI checks passed; manual environment deployment may proceed cleanly."

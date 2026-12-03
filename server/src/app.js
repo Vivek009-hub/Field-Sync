@@ -37,6 +37,9 @@ import { createLogger } from './utils/logger.js';
 export function createApp({ pool, config, logger = createLogger({ silent: config.isTest }), overrides = {} }) {
   const app = express();
   app.disable('x-powered-by');
+  if (config.trustProxy > 0) {
+    app.set('trust proxy', config.trustProxy);
+  }
 
   const userRepo = overrides.userRepo ?? createUserRepository(pool);
   const jobRepo = overrides.jobRepo ?? createJobRepository(pool);

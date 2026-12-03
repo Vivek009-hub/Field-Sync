@@ -1,7 +1,7 @@
 # FieldSync Server (`server/`)
 
-> **Status: Phase 8 Implemented** — Express.js REST API, Phase 1–7 PostgreSQL schema (`001`–`004`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync, Supervisor conflict resolution (`/api/conflicts`), reliable private attachment uploads (`/api/attachments`), and a test/dev-only deterministic fault-injection harness (`ENABLE_FAULT_INJECTION`, explicitly blocked in `NODE_ENV=production`).
-> **Deferred:** Phase 9 Docker/CI/CD deployment is not implemented yet.
+> **Status: Phase 9 Implemented** — Express.js REST API, Phase 1–7 PostgreSQL schema (`001`–`004`), HttpOnly JWT + CSRF auth, Admin user/role management (`GET /api/auth/users`, `PATCH /api/auth/users/:id`) + active-worker directory for Supervisors, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync, Supervisor conflict resolution (`/api/conflicts`), reliable private attachment uploads (`/api/attachments`), and a test/dev-only deterministic fault-injection harness (`ENABLE_FAULT_INJECTION`, explicitly blocked in `NODE_ENV=production`).
+> **Deferred:** Docker Compose / CI/CD deployment is not started.
 
 ---
 

@@ -145,4 +145,52 @@ export const apiClient = {
       }),
     });
   },
+
+  async createJob({ title, description = '', equipmentId, equipmentName = null, location, priority = 'MEDIUM' }) {
+    const data = await apiFetch('/api/jobs', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        description,
+        equipmentId,
+        equipmentName,
+        location,
+        priority,
+      }),
+    });
+    return data.job;
+  },
+
+  async assignJobWorkers(jobId, { expectedVersion, assigneeIds }) {
+    const data = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/assign`, {
+      method: 'PATCH',
+      body: JSON.stringify({ expectedVersion, assigneeIds }),
+    });
+    return data.job;
+  },
+
+  async fetchUsers(role = null) {
+    const query = role ? `?role=${encodeURIComponent(role)}` : '';
+    const data = await apiFetch(`/api/auth/users${query}`, { method: 'GET' });
+    return data.users || [];
+  },
+
+  async registerUser({ name, email, password, role }) {
+    const data = await apiFetch('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name, email, password, role }),
+    });
+    return data.user;
+  },
+
+  async updateUser(userId, { role, isActive }) {
+    const data = await apiFetch(`/api/auth/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        ...(role !== undefined ? { role } : {}),
+        ...(isActive !== undefined ? { isActive } : {}),
+      }),
+    });
+    return data.user;
+  },
 };

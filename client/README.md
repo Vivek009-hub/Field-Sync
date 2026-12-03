@@ -1,7 +1,7 @@
 # FieldSync Client (`client/`)
 
-> **Status: Phase 8 Implemented** — React + Vite + Tailwind CSS PWA with Service Worker app-shell caching, account-partitioned Dexie/IndexedDB v3 persistence (`canonicalJobs`, `jobProjections`, `operations`, `attachments`, `attachmentBlobs`), SHA-256 attachment verification & quota rollback, independent attachment queue coordinated with job operations, multi-tab Web Lock / fenced IDB lease coordination, bidirectional HTTP sync engine + initiate/upload/finalize recovery, Supervisor three-way `ConflictPanel`, Vitest chaos/benchmark unit suites, and full Playwright Chromium fault-matrix E2E verification.
-> **Deferred:** Phase 9 Docker/CI/CD deployment is not implemented yet.
+> **Status: Phase 9 Implemented** — React + Vite + Tailwind CSS PWA with Service Worker app-shell caching, mobile-first Job List / Detail navigation, preserved unsynced note drafts, **Sync Center** displaying exact persisted IndexedDB queue/attachment counts, Supervisor job creation/assignment & three-way `ConflictPanel`, Admin user/role management (`AdminUsersPanel`), `beforeunload` & logout safeguards, accessible keyboard navigation, Vitest unit/chaos/UI tests, and Playwright E2E verification.
+> **Deferred:** Docker Compose / CI/CD / deployment automation is not started.
 
 ---
 

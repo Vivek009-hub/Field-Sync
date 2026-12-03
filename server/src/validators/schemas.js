@@ -22,6 +22,16 @@ export const registerUserSchema = z
   })
   .strict();
 
+export const updateUserSchema = z
+  .object({
+    role: z.enum(['ADMIN', 'SUPERVISOR', 'FIELD_WORKER']).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict()
+  .refine((val) => val.role !== undefined || val.isActive !== undefined, {
+    message: 'At least role or isActive must be provided',
+  });
+
 export const createJobSchema = z
   .object({
     title: z.string().trim().min(1, 'Title is required').max(200),

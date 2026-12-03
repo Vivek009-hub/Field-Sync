@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { AUTH_COOKIE_NAME, CSRF_COOKIE_NAME, requireRoles } from '../middleware/auth.js';
 import { requireCsrf } from '../middleware/csrf.js';
 import { ValidationError } from '../utils/errors.js';
-import { loginSchema, registerUserSchema } from '../validators/schemas.js';
+import { loginSchema, registerUserSchema, updateUserSchema, uuidSchema } from '../validators/schemas.js';
 
 function parseDurationMs(expr) {
   const match = String(expr).match(/^(\d+)([smhd])$/i);
@@ -91,6 +91,33 @@ export function createAuthRouter({ config, authService, requireAuth, loginRateLi
 
       const created = await authService.registerUser(req.user, parsed.data);
       return res.status(201).json({ user: created });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get('/users', requireAuth, requireRoles('ADMIN', 'SUPERVISOR'), async (req, res, next) => {
+    try {
+      const roleFilter = req.query.role ? String(req.query.role) : null;
+      const users = await authService.listUsers(req.user, { role: roleFilter });
+      return res.status(200).json({ users });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.patch('/users/:id', requireAuth, requireCsrf, requireRoles('ADMIN'), async (req, res, next) => {
+    try {
+      const idParsed = uuidSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        return next(new ValidationError('Invalid user ID.', [{ field: 'id', issue: 'Must be a valid UUID' }]));
+      }
+      const parsed = updateUserSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return next(new ValidationError('Invalid user update payload.', formatZodIssues(parsed.error)));
+      }
+      const updated = await authService.updateUser(req.user, idParsed.data, parsed.data);
+      return res.status(200).json({ user: updated });
     } catch (err) {
       return next(err);
     }

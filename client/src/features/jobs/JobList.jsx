@@ -32,6 +32,7 @@ export function JobList({ jobs, selectedJobId, onSelectJob }) {
             <button
               type="button"
               data-testid={`job-card-${job.id}`}
+              aria-current={isSelected ? 'true' : undefined}
               onClick={() => onSelectJob(job.id)}
               className={`min-h-12 w-full rounded-xl border p-4 text-left transition ${
                 isSelected

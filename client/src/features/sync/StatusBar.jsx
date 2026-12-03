@@ -12,17 +12,22 @@ export function StatusBar({
   navigatorOnline,
   isOfflineSession,
   pendingCount,
+  unsyncedAttachmentCount = 0,
+  attentionCount = 0,
   lastBootstrapAt,
   lastSyncAt,
   storageInfo,
   isSyncing,
+  showSyncCenter = false,
+  onToggleSyncCenter,
   onSyncNow,
   onSignOut,
 }) {
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const totalUnsynced = pendingCount + unsyncedAttachmentCount;
 
   const handleSignOutClick = () => {
-    if (pendingCount > 0) {
+    if (totalUnsynced > 0) {
       setConfirmLogout(true);
     } else {
       onSignOut();
@@ -79,6 +84,31 @@ export function StatusBar({
               {pendingCount} Pending {pendingCount === 1 ? 'Change' : 'Changes'}
             </span>
 
+            {unsyncedAttachmentCount > 0 && (
+              <span
+                data-testid="pending-attachments-badge"
+                className="inline-flex items-center rounded-full bg-indigo-950 px-3 py-1 text-xs font-semibold text-indigo-200 ring-1 ring-indigo-600"
+              >
+                {unsyncedAttachmentCount} Pending {unsyncedAttachmentCount === 1 ? 'Upload' : 'Uploads'}
+              </span>
+            )}
+
+            {onToggleSyncCenter && (
+              <button
+                type="button"
+                data-testid="toggle-sync-center-btn"
+                aria-expanded={showSyncCenter}
+                onClick={onToggleSyncCenter}
+                className={`min-h-10 rounded-md border px-3 py-1.5 text-xs font-semibold ${
+                  attentionCount > 0
+                    ? 'border-amber-500 bg-amber-950 text-amber-200 hover:bg-amber-900'
+                    : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                Sync Center{attentionCount > 0 ? ` (${attentionCount})` : ''}
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="sync-now-button"
@@ -123,7 +153,7 @@ export function StatusBar({
             className="mt-3 rounded-md border border-amber-500 bg-amber-950/80 p-3 text-xs text-amber-100"
           >
             <p className="font-semibold">
-              You have {pendingCount} un-synced offline {pendingCount === 1 ? 'operation' : 'operations'}.
+              You have {totalUnsynced} un-synced offline {totalUnsynced === 1 ? 'operation' : 'operations'}.
             </p>
             <p className="mt-1">
               Signing out ends your server session while preserving your queued local changes safely

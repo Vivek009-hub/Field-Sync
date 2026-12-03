@@ -78,6 +78,7 @@ export function createConflictsRouter({ conflictService, requireAuth }) {
       }
 
       const result = await conflictService.resolveConflict(req.user, idParsed.data, bodyParsed.data);
+      res.locals.operationIds = [bodyParsed.data.resolutionOperationId];
       return res.status(200).json(result);
     } catch (err) {
       return next(err);

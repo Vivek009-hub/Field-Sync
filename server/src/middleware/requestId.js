@@ -25,6 +25,9 @@ export function requestLoggerMiddleware(logger) {
         statusCode: res.statusCode,
         durationMs: Number(durationMs.toFixed(2)),
         userId: req.user?.id ?? null,
+        ...(Array.isArray(res.locals?.operationIds) && res.locals.operationIds.length > 0
+          ? { operationIds: res.locals.operationIds }
+          : {}),
       });
     });
 

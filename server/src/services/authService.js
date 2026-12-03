@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { withTransaction } from '../db/pool.js';
-import { AuthError, ConflictError, ForbiddenError } from '../utils/errors.js';
+import { AuthError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
 
 export function createAuthService({ pool, config, userRepo, auditRepo }) {
   return {
@@ -78,6 +78,47 @@ export function createAuthService({ pool, config, userRepo, auditRepo }) {
           }
           throw err;
         }
+      });
+    },
+
+    async listUsers(actor, { role = null } = {}) {
+      if (!actor || (actor.role !== 'ADMIN' && actor.role !== 'SUPERVISOR')) {
+        throw new ForbiddenError('Only administrators or supervisors may list users.', 'FORBIDDEN');
+      }
+      if (actor.role === 'SUPERVISOR') {
+        return userRepo.listUsers({ role: 'FIELD_WORKER', activeOnly: true });
+      }
+      return userRepo.listUsers({ role });
+    },
+
+    async updateUser(actor, targetUserId, { role, isActive }) {
+      if (!actor || actor.role !== 'ADMIN') {
+        throw new ForbiddenError('Only administrators may update user roles or status.', 'ADMIN_REQUIRED');
+      }
+      if (actor.id === targetUserId && isActive === false) {
+        throw new ValidationError('Administrators cannot deactivate their own account.', [
+          { field: 'isActive', issue: 'Cannot self-deactivate' },
+        ]);
+      }
+
+      return withTransaction(pool, async (client) => {
+        const existing = await userRepo.findById(targetUserId, client);
+        if (!existing) {
+          throw new NotFoundError('User account not found.', 'USER_NOT_FOUND');
+        }
+        const updated = await userRepo.updateRoleAndStatus(targetUserId, { role, isActive }, client);
+        await auditRepo.insert(
+          {
+            userId: actor.id,
+            entityType: 'user',
+            entityId: targetUserId,
+            action: 'USER_UPDATED',
+            oldData: { role: existing.role, isActive: existing.isActive },
+            newData: { role: updated.role, isActive: updated.isActive },
+          },
+          client
+        );
+        return updated;
       });
     },
   };

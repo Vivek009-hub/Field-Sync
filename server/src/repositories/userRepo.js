@@ -57,5 +57,39 @@ export function createUserRepository(pool) {
       );
       return rows.map(mapUserRow);
     },
+
+    async listUsers({ role = null, activeOnly = false } = {}, client = pool) {
+      const conditions = [];
+      const params = [];
+      if (role) {
+        params.push(role);
+        conditions.push(`role = $${params.length}`);
+      }
+      if (activeOnly) {
+        conditions.push(`is_active = true`);
+      }
+      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const { rows } = await client.query(
+        `SELECT id, name, email, role, is_active, created_at, updated_at
+         FROM users
+         ${whereClause}
+         ORDER BY created_at ASC`,
+        params
+      );
+      return rows.map(mapUserRow);
+    },
+
+    async updateRoleAndStatus(id, { role, isActive }, client = pool) {
+      const { rows } = await client.query(
+        `UPDATE users
+         SET role = COALESCE($2, role),
+             is_active = COALESCE($3, is_active),
+             updated_at = now()
+         WHERE id = $1
+         RETURNING id, name, email, role, is_active, created_at, updated_at`,
+        [id, role ?? null, isActive ?? null]
+      );
+      return mapUserRow(rows[0]);
+    },
   };
 }

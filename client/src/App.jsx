@@ -6,12 +6,17 @@ import {
   requestStoragePersistence,
   setActiveAccountProfile,
 } from './db/database.js';
+import { AdminUsersPanel } from './features/admin/AdminUsersPanel.jsx';
 import { LoginPage } from './features/auth/LoginPage.jsx';
 import { ConflictPanel } from './features/conflicts/ConflictPanel.jsx';
 import { JobDetail } from './features/jobs/JobDetail.jsx';
 import { JobList } from './features/jobs/JobList.jsx';
+import { SupervisorPanel } from './features/jobs/SupervisorPanel.jsx';
 import { StatusBar } from './features/sync/StatusBar.jsx';
+import { SyncCenter } from './features/sync/SyncCenter.jsx';
 import {
+  useAllAttachments,
+  useAllOperations,
   useJobAttachments,
   useJobOperations,
   useJobProjection,
@@ -49,6 +54,12 @@ export function App() {
   const [conflicts, setConflicts] = useState([]);
   const [conflictsLoading, setConflictsLoading] = useState(false);
   const [conflictsError, setConflictsError] = useState(null);
+  const [showSyncCenter, setShowSyncCenter] = useState(false);
+  const [mobilePane, setMobilePane] = useState('list');
+  const [workers, setWorkers] = useState([]);
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState(null);
   const [storageInfo, setStorageInfo] = useState({
     persisted: false,
     persistSupported: false,
@@ -60,10 +71,29 @@ export function App() {
   const jobs = useJobProjections(db);
   const selectedJob = useJobProjection(db, selectedJobId || jobs[0]?.id || null);
   const allPendingOps = usePendingOperations(db);
+  const allOperations = useAllOperations(db);
+  const allAttachments = useAllAttachments(db);
   const jobOperations = useJobOperations(db, selectedJob?.id || null);
   const jobAttachments = useJobAttachments(db, selectedJob?.id || null);
   const lastBootstrapAt = useLastBootstrapAt(db);
   const lastSyncAt = useLastSyncAt(db);
+
+  const unsyncedAttachmentCount = useMemo(
+    () => allAttachments.filter((a) => a.uploadStatus !== 'UPLOADED').length,
+    [allAttachments]
+  );
+  const attentionCount = useMemo(
+    () =>
+      allOperations.filter(
+        (o) =>
+          o.syncStatus === 'RETRY_WAIT' ||
+          o.syncStatus === 'FAILED' ||
+          o.syncStatus === 'BLOCKED' ||
+          o.syncStatus === 'CONFLICT'
+      ).length +
+      allAttachments.filter((a) => a.uploadStatus === 'RETRY_WAIT' || a.uploadStatus === 'FAILED').length,
+    [allOperations, allAttachments]
+  );
 
   const rawLocalEditService = useMemo(() => (db ? createLocalEditService(db) : null), [db]);
   const queueRepo = useMemo(() => (db ? createQueueRepository(db) : null), [db]);
@@ -91,6 +121,29 @@ export function App() {
   syncEngineRef.current = syncEngine;
 
   const isSupervisor = user?.role === 'SUPERVISOR' || user?.role === 'ADMIN';
+  const isAdmin = user?.role === 'ADMIN';
+
+  const loadDirectoryUsers = useCallback(async () => {
+    if (!isSupervisor || !navigator.onLine) return;
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      if (isAdmin) {
+        const list = await apiClient.fetchUsers();
+        setAdminUsers(list);
+        setWorkers(list.filter((u) => u.role === 'FIELD_WORKER' && u.isActive));
+      } else {
+        const workerList = await apiClient.fetchUsers('FIELD_WORKER');
+        setWorkers(workerList);
+      }
+    } catch (err) {
+      if (!err?.isNetworkError) {
+        setUsersError(err?.message || 'Failed to load user directory.');
+      }
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [isSupervisor, isAdmin]);
 
   const loadConflicts = useCallback(async () => {
     if (!isSupervisor || !navigator.onLine) return;
@@ -123,6 +176,7 @@ export function App() {
         setIsOfflineSession(false);
         if (isSupervisor) {
           await loadConflicts();
+          await loadDirectoryUsers();
         }
       }
       return result;
@@ -132,7 +186,7 @@ export function App() {
     } finally {
       setIsSyncing(false);
     }
-  }, [isSupervisor, loadConflicts]);
+  }, [isSupervisor, loadConflicts, loadDirectoryUsers]);
 
   // Wrap localEditService so post-edit triggers sync automatically when online
   const localEditService = useMemo(() => {
@@ -305,6 +359,18 @@ export function App() {
     };
   }, [probeServer, triggerSync]);
 
+  // Warn user before closing tab/window if unsynced offline operations or uploads exist
+  useEffect(() => {
+    const totalUnsynced = allPendingOps.length + unsyncedAttachmentCount;
+    if (totalUnsynced === 0) return undefined;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [allPendingOps.length, unsyncedAttachmentCount]);
+
   // Active-app periodic sync timer (no background guarantee when app is closed)
   useEffect(() => {
     if (!user || !syncEngine) return undefined;
@@ -344,7 +410,54 @@ export function App() {
     setSyncError(null);
     setConflicts([]);
     setConflictsError(null);
+    setWorkers([]);
+    setAdminUsers([]);
+    setShowSyncCenter(false);
+    setMobilePane('list');
   }
+
+  const handleCreateJob = useCallback(
+    async ({ title, description, equipmentId, location, priority, initialAssigneeIds }) => {
+      const created = await apiClient.createJob({ title, description, equipmentId, location, priority });
+      if (initialAssigneeIds?.length) {
+        await apiClient.assignJobWorkers(created.id, {
+          expectedVersion: created.version,
+          assigneeIds: initialAssigneeIds,
+        });
+      }
+      await triggerSync('post_create_job');
+      setSelectedJobId(created.id);
+      return created;
+    },
+    [triggerSync]
+  );
+
+  const handleAssignWorkers = useCallback(
+    async (jobId, expectedVersion, assigneeIds) => {
+      const updated = await apiClient.assignJobWorkers(jobId, { expectedVersion, assigneeIds });
+      await triggerSync('post_assign');
+      return updated;
+    },
+    [triggerSync]
+  );
+
+  const handleCreateUser = useCallback(
+    async (payload) => {
+      const created = await apiClient.registerUser(payload);
+      await loadDirectoryUsers();
+      return created;
+    },
+    [loadDirectoryUsers]
+  );
+
+  const handleUpdateUser = useCallback(
+    async (userId, patch) => {
+      const updated = await apiClient.updateUser(userId, patch);
+      await loadDirectoryUsers();
+      return updated;
+    },
+    [loadDirectoryUsers]
+  );
 
   if (authLoading) {
     return (
@@ -366,21 +479,32 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-slate-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       <StatusBar
         user={user}
         serverReachable={serverReachable}
         navigatorOnline={navigatorOnline}
         isOfflineSession={isOfflineSession}
         pendingCount={allPendingOps.length}
+        unsyncedAttachmentCount={unsyncedAttachmentCount}
+        attentionCount={attentionCount}
         lastBootstrapAt={lastBootstrapAt}
         lastSyncAt={lastSyncAt}
         storageInfo={storageInfo}
         isSyncing={isSyncing}
+        showSyncCenter={showSyncCenter}
+        onToggleSyncCenter={() => setShowSyncCenter((prev) => !prev)}
         onSyncNow={() => triggerSync('manual')}
         onSignOut={handleSignOut}
       />
 
-      <main className="mx-auto max-w-5xl px-4 py-6">
+      <main id="main-content" className="mx-auto max-w-5xl px-4 py-6">
         {syncError && (
           <div
             role="alert"
@@ -388,6 +512,56 @@ export function App() {
           >
             {syncError}
           </div>
+        )}
+
+        {showSyncCenter && (
+          <SyncCenter
+            operations={allOperations}
+            attachments={allAttachments}
+            navigatorOnline={navigatorOnline}
+            serverReachable={serverReachable}
+            isOfflineSession={isOfflineSession}
+            lastSyncAt={lastSyncAt}
+            lastBootstrapAt={lastBootstrapAt}
+            storageInfo={storageInfo}
+            isSyncing={isSyncing}
+            syncError={syncError}
+            onSyncNow={() => triggerSync('manual')}
+            onRetryOperation={(opId) => interactiveQueueRepo?.retryOperation(opId)}
+            onDiscardOperation={(opId) => interactiveQueueRepo?.discardOperation(opId)}
+            onRetryAttachment={handleRetryAttachment}
+            onDiscardAttachment={handleDiscardAttachment}
+            onSelectJob={(id) => {
+              setSelectedJobId(id);
+              setMobilePane('detail');
+            }}
+            onClose={() => setShowSyncCenter(false)}
+          />
+        )}
+
+        {isAdmin && (
+          <AdminUsersPanel
+            user={user}
+            users={adminUsers}
+            loading={usersLoading}
+            error={usersError}
+            serverReachable={serverReachable}
+            onRefresh={loadDirectoryUsers}
+            onCreateUser={handleCreateUser}
+            onUpdateUser={handleUpdateUser}
+          />
+        )}
+
+        {isSupervisor && (
+          <SupervisorPanel
+            user={user}
+            jobs={jobs}
+            selectedJob={selectedJob}
+            workers={workers}
+            serverReachable={serverReachable}
+            onCreateJob={handleCreateJob}
+            onAssignWorkers={handleAssignWorkers}
+          />
         )}
 
         {isSupervisor && (
@@ -401,19 +575,51 @@ export function App() {
           />
         )}
 
+        <div className="mb-3 flex gap-2 lg:hidden" role="tablist" aria-label="Workspace view switcher">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'list'}
+            onClick={() => setMobilePane('list')}
+            className={`min-h-11 flex-1 rounded-lg border px-3 py-2 text-xs font-semibold ${
+              mobilePane === 'list'
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-300 bg-white text-slate-800'
+            }`}
+          >
+            Jobs ({jobs.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'detail'}
+            onClick={() => setMobilePane('detail')}
+            className={`min-h-11 flex-1 rounded-lg border px-3 py-2 text-xs font-semibold ${
+              mobilePane === 'detail'
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-300 bg-white text-slate-800'
+            }`}
+          >
+            Job Detail
+          </button>
+        </div>
+
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-5">
+          <div className={`${mobilePane === 'list' ? 'block' : 'hidden'} lg:col-span-5 lg:block`}>
             <h1 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-500">
               Cached Jobs ({jobs.length})
             </h1>
             <JobList
               jobs={jobs}
               selectedJobId={selectedJob?.id || null}
-              onSelectJob={setSelectedJobId}
+              onSelectJob={(id) => {
+                setSelectedJobId(id);
+                setMobilePane('detail');
+              }}
             />
           </div>
 
-          <div className="lg:col-span-7">
+          <div className={`${mobilePane === 'detail' ? 'block' : 'hidden'} lg:col-span-7 lg:block`}>
             <JobDetail
               job={selectedJob}
               operations={jobOperations}
@@ -424,6 +630,7 @@ export function App() {
               onCaptureAttachment={handleCaptureAttachment}
               onRetryAttachment={handleRetryAttachment}
               onDiscardAttachment={handleDiscardAttachment}
+              onBackToList={() => setMobilePane('list')}
             />
           </div>
         </div>
