@@ -63,6 +63,54 @@ export function createFieldHistoryRepository(pool) {
       return rows.map((r) => r.field_name);
     },
 
+    async listChangesBetweenVersions(entityType, entityId, afterVersion, upToVersion, client = pool) {
+      const { rows } = await client.query(
+        `SELECT *
+         FROM field_history
+         WHERE entity_type = $1
+           AND entity_id = $2
+           AND to_version > $3
+           AND to_version <= $4
+         ORDER BY to_version ASC, changed_at ASC`,
+        [entityType, entityId, afterVersion, upToVersion]
+      );
+      return rows.map(mapFieldHistoryRow);
+    },
+
+    /**
+     * Reconstructs field values at afterVersion (baseVersion) using the earliest
+     * recorded old_value for each modified field in (afterVersion, upToVersion].
+     */
+    async reconstructBaseData(entityType, entityId, afterVersion, upToVersion, currentSnapshot, client = pool) {
+      const rows = await this.listChangesBetweenVersions(
+        entityType,
+        entityId,
+        afterVersion,
+        upToVersion,
+        client
+      );
+      if (rows.length === 0) {
+        return { historyAvailable: false, changedFields: [], baseData: null };
+      }
+
+      const baseData = { ...currentSnapshot };
+      const seenField = new Set();
+      for (const row of rows) {
+        if (!seenField.has(row.fieldName)) {
+          seenField.add(row.fieldName);
+          if (row.fieldName in baseData) {
+            baseData[row.fieldName] = row.oldValue;
+          }
+        }
+      }
+
+      return {
+        historyAvailable: true,
+        changedFields: [...seenField].sort(),
+        baseData,
+      };
+    },
+
     async listByEntity(entityType, entityId, client = pool) {
       const { rows } = await client.query(
         `SELECT * FROM field_history

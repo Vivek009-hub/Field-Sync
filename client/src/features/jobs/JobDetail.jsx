@@ -90,7 +90,15 @@ export function JobDetail({ job, operations, user, localEditService, queueRepo }
     if (!queueRepo) return;
     await runAtomicEdit(
       () => queueRepo.retryOperation(operationId),
-      `Operation ${operationId.slice(0, 8)} re-queued as PENDING with original payload preserved.`
+      `Operation ${operationId.slice(0, 8)} re-queued as PENDING.`
+    );
+  }
+
+  async function handleDiscardOp(operationId) {
+    if (!queueRepo) return;
+    await runAtomicEdit(
+      () => queueRepo.discardOperation(operationId),
+      `Operation ${operationId.slice(0, 8)} discarded from local queue.`
     );
   }
 
@@ -303,8 +311,20 @@ export function JobDetail({ job, operations, user, localEditService, queueRepo }
         {operations.length ? (
           <ul data-testid="operation-queue-list" className="mt-2 space-y-2 text-xs">
             {operations.map((op) => {
+              const blockerOp = op.blockedByOperationId
+                ? operations.find((candidate) => candidate.operationId === op.blockedByOperationId)
+                : null;
+              const blockerActive =
+                blockerOp &&
+                blockerOp.syncStatus !== 'ACKNOWLEDGED';
               const canRetry =
-                op.syncStatus === 'FAILED' || op.syncStatus === 'RETRY_WAIT';
+                op.syncStatus === 'FAILED' ||
+                op.syncStatus === 'RETRY_WAIT' ||
+                (op.syncStatus === 'BLOCKED' && !blockerActive);
+              const canDiscard =
+                op.syncStatus === 'CONFLICT' ||
+                op.syncStatus === 'FAILED' ||
+                op.syncStatus === 'BLOCKED';
               return (
                 <li
                   key={op.operationId}
@@ -329,7 +349,16 @@ export function JobDetail({ job, operations, user, localEditService, queueRepo }
                           onClick={() => handleManualRetry(op.operationId)}
                           className="rounded bg-sky-700 px-2 py-0.5 text-[11px] font-sans font-semibold text-white hover:bg-sky-600"
                         >
-                          Retry
+                          {op.syncStatus === 'BLOCKED' ? 'Review & Retry' : 'Retry'}
+                        </button>
+                      )}
+                      {canDiscard && (
+                        <button
+                          type="button"
+                          onClick={() => handleDiscardOp(op.operationId)}
+                          className="rounded bg-rose-700 px-2 py-0.5 text-[11px] font-sans font-semibold text-white hover:bg-rose-600"
+                        >
+                          Discard
                         </button>
                       )}
                     </div>

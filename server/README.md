@@ -1,7 +1,7 @@
 # FieldSync Server (`server/`)
 
-> **Status: Phase 5 Implemented** — Express.js REST API, Phase 1 + Phase 2 PostgreSQL schema, HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history, soft-delete tombstones, and Phase 5 bidirectional sync endpoints (`POST /api/sync/push`, `GET /api/sync/pull`, `GET /api/sync/bootstrap`) with transactional `operationId` idempotency and conservative conflict detection.
-> **Deferred:** Phase 6 field-history safe merges & conflict resolution endpoints, and Phase 7 attachment upload endpoints are not implemented yet.
+> **Status: Phase 6 Implemented** — Express.js REST API, Phase 1–6 PostgreSQL schema (`001`–`003`), HttpOnly JWT + CSRF auth, RBAC + assignment isolation, optimistic versioning, field-change history merges, soft-delete tombstones, bidirectional sync (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`), and Supervisor-only conflict review & resolution (`/api/conflicts`, `/api/conflicts/:id/resolve`) with advisory locking and immutable receipts.
+> **Deferred:** Phase 7 attachment upload endpoints are not implemented yet.
 
 ---
 
@@ -28,16 +28,16 @@ Run from `server/`:
 # Install dependencies
 npm install
 
-# Run Phase 1 & Phase 2 SQL migrations on development DB
+# Run Phase 1–6 SQL migrations on development DB
 npm run migrate
 
-# Run Phase 1 & Phase 2 SQL migrations on isolated test DB
+# Run Phase 1–6 SQL migrations on isolated test DB
 npm run migrate:test
 
 # Seed development accounts + sample job, checklist items & note (NODE_ENV=development only)
 npm run seed
 
-# Run Phase 1 & Phase 2 integration tests against TEST_DATABASE_URL
+# Run all server integration tests against TEST_DATABASE_URL
 npm test
 
 # Start HTTP server

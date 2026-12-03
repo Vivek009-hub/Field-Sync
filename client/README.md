@@ -1,7 +1,7 @@
 # FieldSync Client (`client/`)
 
-> **Status: Phase 5 Implemented** — React + Vite + Tailwind CSS PWA with Service Worker app-shell caching, account-partitioned Dexie/IndexedDB v2 persistence, canonical snapshot + pending-op projection replay, versioned operation queue state machine, multi-tab Web Lock / fenced IDB lease coordination, bidirectional HTTP sync engine (`POST /api/sync/push`, `GET /api/sync/pull`, `GET /api/sync/bootstrap`), Vitest unit tests, and Playwright E2E verification.
-> **Deferred:** Phase 6 field-history safe merges & Conflict Resolution UI, and Phase 7 attachments are not implemented yet.
+> **Status: Phase 6 Implemented** — React + Vite + Tailwind CSS PWA with Service Worker app-shell caching, account-partitioned Dexie/IndexedDB v2 persistence, canonical snapshot + pending-op projection replay, versioned operation queue state machine with explicit `Discard` and reviewed `BLOCKED` retry, multi-tab Web Lock / fenced IDB lease coordination, bidirectional HTTP sync engine (`POST /api/sync/push`, `GET /api/sync/pull` with `resolvedOperations`, `GET /api/sync/bootstrap`), Supervisor three-way `ConflictPanel`, Vitest unit tests, and Playwright E2E verification.
+> **Deferred:** Phase 7 attachments are not implemented yet.
 
 ---
 

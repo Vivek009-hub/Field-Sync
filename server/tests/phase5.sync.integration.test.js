@@ -302,11 +302,12 @@ describe('Phase 5 Bidirectional Sync Engine & Idempotency (PostgreSQL Integratio
     expect(unauthRes.body.results[0].code).toBe('NOT_ASSIGNED_TO_JOB');
 
     // Supervisor advances job version 2 -> 3 online
+    // Supervisor moves job to IN_PROGRESS (v2 -> v3) to trigger same-field conflict with Worker 1
     await request(app)
       .patch(`/api/jobs/${jobId}`)
       .set('Cookie', supAuth.cookieHeader)
       .set('X-CSRF-Token', supAuth.csrfToken)
-      .send({ expectedVersion: 2, priority: 'CRITICAL' });
+      .send({ expectedVersion: 2, status: 'IN_PROGRESS' });
 
     // Worker1 pushes stale baseVersion 2 + dependent op referencing it
     const staleOpId = crypto.randomUUID();

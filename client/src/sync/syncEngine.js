@@ -44,6 +44,68 @@ export async function applyPullPageAtomically(db, page) {
 
       const touchedJobIds = new Set();
 
+      // Propagate supervisor conflict resolutions returned in this pull response
+      const resolvedMap = new Map(
+        (page.resolvedOperations || []).map((item) => [item.operationId, item])
+      );
+      if (resolvedMap.size > 0) {
+        const newlyResolvedIds = new Set();
+        for (const op of activeOps) {
+          const resInfo = resolvedMap.get(op.operationId);
+          if (resInfo && op.syncStatus === QUEUE_STATES.CONFLICT) {
+            await db.operations.update(op.operationId, {
+              syncStatus: QUEUE_STATES.ACKNOWLEDGED,
+              acknowledgedAt: resInfo.resolvedAt || now,
+              resolutionAction: resInfo.resolutionAction || null,
+              lastError: null,
+              conflictDetails: null,
+            });
+            newlyResolvedIds.add(op.operationId);
+            touchedJobIds.add(op.jobId);
+
+            const jobList = activeByJob.get(op.jobId);
+            if (jobList) {
+              activeByJob.set(
+                op.jobId,
+                jobList.filter((item) => item.operationId !== op.operationId)
+              );
+            }
+          }
+        }
+
+        // Explicitly keep dependent BLOCKED operations in BLOCKED for worker review
+        if (newlyResolvedIds.size > 0) {
+          for (const op of activeOps) {
+            if (
+              op.syncStatus === QUEUE_STATES.BLOCKED &&
+              (newlyResolvedIds.has(op.predecessorOperationId) ||
+                newlyResolvedIds.has(op.blockedByOperationId))
+            ) {
+              const parentRes =
+                resolvedMap.get(op.predecessorOperationId) ||
+                resolvedMap.get(op.blockedByOperationId);
+              const reviewMessage = `Parent conflict resolved via ${parentRes?.resolutionAction || 'SUPERVISOR'}; review against latest server state and Retry or Discard.`;
+              await db.operations.update(op.operationId, {
+                lastError: reviewMessage,
+              });
+              touchedJobIds.add(op.jobId);
+
+              const jobList = activeByJob.get(op.jobId);
+              if (jobList) {
+                activeByJob.set(
+                  op.jobId,
+                  jobList.map((item) =>
+                    item.operationId === op.operationId
+                      ? { ...item, lastError: reviewMessage }
+                      : item
+                  )
+                );
+              }
+            }
+          }
+        }
+      }
+
       // Apply UPSERT snapshots
       const snapshots = page.snapshots || {};
       for (const [jobId, snapshot] of Object.entries(snapshots)) {

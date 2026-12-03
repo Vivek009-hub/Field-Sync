@@ -7,6 +7,7 @@ import {
   setActiveAccountProfile,
 } from './db/database.js';
 import { LoginPage } from './features/auth/LoginPage.jsx';
+import { ConflictPanel } from './features/conflicts/ConflictPanel.jsx';
 import { JobDetail } from './features/jobs/JobDetail.jsx';
 import { JobList } from './features/jobs/JobList.jsx';
 import { StatusBar } from './features/sync/StatusBar.jsx';
@@ -42,6 +43,9 @@ export function App() {
   const [serverReachable, setServerReachable] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState(null);
+  const [conflicts, setConflicts] = useState([]);
+  const [conflictsLoading, setConflictsLoading] = useState(false);
+  const [conflictsError, setConflictsError] = useState(null);
   const [storageInfo, setStorageInfo] = useState({
     persisted: false,
     persistSupported: false,
@@ -81,6 +85,24 @@ export function App() {
   const syncEngineRef = useRef(syncEngine);
   syncEngineRef.current = syncEngine;
 
+  const isSupervisor = user?.role === 'SUPERVISOR' || user?.role === 'ADMIN';
+
+  const loadConflicts = useCallback(async () => {
+    if (!isSupervisor || !navigator.onLine) return;
+    setConflictsLoading(true);
+    setConflictsError(null);
+    try {
+      const list = await apiClient.fetchConflicts('OPEN');
+      setConflicts(list);
+    } catch (err) {
+      if (!err?.isNetworkError) {
+        setConflictsError(err?.message || 'Failed to load open conflicts.');
+      }
+    } finally {
+      setConflictsLoading(false);
+    }
+  }, [isSupervisor]);
+
   const triggerSync = useCallback(async (reason = 'manual') => {
     const engine = syncEngineRef.current;
     if (!engine) return null;
@@ -94,6 +116,9 @@ export function App() {
       } else if (result?.status === 'SYNC_COMPLETE') {
         setServerReachable(true);
         setIsOfflineSession(false);
+        if (isSupervisor) {
+          await loadConflicts();
+        }
       }
       return result;
     } catch (err) {
@@ -102,7 +127,7 @@ export function App() {
     } finally {
       setIsSyncing(false);
     }
-  }, []);
+  }, [isSupervisor, loadConflicts]);
 
   // Wrap localEditService so post-edit triggers sync automatically when online
   const localEditService = useMemo(() => {
@@ -125,7 +150,7 @@ export function App() {
     };
   }, [rawLocalEditService, serverReachable, triggerSync]);
 
-  // Wrap queueRepo.retryOperation so manual retry also triggers sync if online
+  // Wrap queueRepo.retryOperation & discardOperation so manual actions update/sync when online
   const interactiveQueueRepo = useMemo(() => {
     if (!queueRepo) return null;
     return {
@@ -137,8 +162,23 @@ export function App() {
         }
         return op;
       },
+      async discardOperation(operationId) {
+        return queueRepo.discardOperation(operationId);
+      },
     };
   }, [queueRepo, serverReachable, triggerSync]);
+
+  const handleResolveConflict = useCallback(
+    async (conflictId, resolutionPayload) => {
+      const res = await apiClient.resolveConflict(conflictId, resolutionPayload);
+      await loadConflicts();
+      if (navigator.onLine && syncEngineRef.current && !syncEngineRef.current.isAuthPaused()) {
+        await triggerSync('post_resolve');
+      }
+      return res;
+    },
+    [loadConflicts, triggerSync]
+  );
 
   const probeServer = useCallback(async () => {
     const healthy = await apiClient.checkServerHealth();
@@ -265,6 +305,8 @@ export function App() {
     setSelectedJobId(null);
     setIsOfflineSession(false);
     setSyncError(null);
+    setConflicts([]);
+    setConflictsError(null);
   }
 
   if (authLoading) {
@@ -309,6 +351,17 @@ export function App() {
           >
             {syncError}
           </div>
+        )}
+
+        {isSupervisor && (
+          <ConflictPanel
+            user={user}
+            conflicts={conflicts}
+            loading={conflictsLoading}
+            error={conflictsError}
+            onRefresh={loadConflicts}
+            onResolveConflict={handleResolveConflict}
+          />
         )}
 
         <div className="grid gap-6 lg:grid-cols-12">

@@ -1,10 +1,8 @@
 # FieldSync — Conflict Detection & Resolution Strategy
 
-> **Phase 0 Design Document (Policy Specification)** — Defines conflict categories, why universal Last-Write-Wins (LWW) is rejected, resolution workflows, and audit requirements.
->
-> **Implementation Phasing:**
-> - **Phase 5:** Implements **conservative conflict detection** (any mismatch against `baseVersion` that cannot be trivially validated triggers `CONFLICT_DETECTED` for review, ensuring zero silent data loss).
-> - **Phase 6:** Hardens conflict detection and introduces **safe field-history merges** using `field_history` records and per-item versioning, plus the supervisor Conflict Resolution UI.
+> **Implementation Status (Phase 6 Complete):**
+> - **Phase 5:** Implemented durable conflict persistence and conservative baseline conflict detection.
+> - **Phase 6:** Implemented full field-history merge analysis (`field_history`), delete/tombstone & revocation guards, Supervisor-only conflict review & resolution API (`/api/conflicts`), transactional resolution locking & `CONFLICT_RESOLVED` audit trail, pull propagation (`resolvedOperations`) with dependent review gating, and the Supervisor `ConflictPanel` three-way UI.
 
 ---
 
@@ -19,14 +17,15 @@ Instead, FieldSync uses **optimistic version-based concurrency control** (`baseV
 
 ---
 
-## 2. Policy vs. Deferred Implementation
+## 2. Implementation Status (Phase 6)
 
-| Aspect | Documented Now (Phase 0 Policy) | Deferred to Phase 5 / Phase 6 |
+| Aspect | Phase 6 Status | Implementation Details |
 | :--- | :--- | :--- |
-| Conflict categories & non-LWW rules | Defined per domain data type in Section 3 | Phase 5 conservative checks; Phase 6 full merge engine |
-| Conflict record schema & audit requirement | Defined in Section 4 & [database-design.md](database-design.md) | DB persistence in Phase 2/5; resolution API & UI in Phase 6 |
-| Non-overlapping field merge | Policy allows safe merge when `field_history` proves target field was untouched since `baseVersion` | `field_history` query logic implemented in Phase 6 |
-| Supervisor resolution options | `ACCEPT_SERVER`, `ACCEPT_INCOMING`, `MERGE_SELECTED`, `MANUAL_OVERRIDE` | Interactive diff/resolution UI implemented in Phase 6 |
+| Conflict categories & non-LWW rules | **Implemented** | `SAME_FIELD_CONFLICT`, `STATE_TRANSITION_CONFLICT`, `ASSIGNMENT_CONFLICT`, `DELETE_CONFLICT`, `STALE_BASE_VERSION`. |
+| Conflict record uniqueness & resolution lock | **Implemented** | Migration `003_phase6_conflict_hardening.sql` adds `conflicts_operation_id_uk`, `resolution_operation_id`, `conflicts_resolution_op_id_uk`, `pg_advisory_xact_lock`, and row locking (`FOR UPDATE`). |
+| Non-overlapping field merge (`field_history`) | **Implemented** | `fieldHistoryRepo.reconstructBaseData` + `syncService` merges disjoint job/checklist edits only when target field is untouched AND state transition + actor permissions remain valid; missing `field_history` conservatively conflicts. |
+| Supervisor resolution & UI | **Implemented** | `GET /api/conflicts`, `GET /api/conflicts/:id`, `POST /api/conflicts/:id/resolve` (`ACCEPT_SERVER`, `ACCEPT_INCOMING`, `MERGE_SELECTED`, `MANUAL_OVERRIDE`) + `ConflictPanel.jsx` three-way comparison. |
+| Pull propagation & dependent safety | **Implemented** | `GET /api/sync/pull` returns `resolvedOperations`; client marks resolved `CONFLICT` ops `ACKNOWLEDGED` and keeps dependent `BLOCKED` ops flagged for explicit worker Review & Retry or Discard. |
 
 ---
 
@@ -109,8 +108,9 @@ Every conflict detection and every resolution action must write an immutable rec
 
 ---
 
-## 5. Open Decisions
+## 5. Resolved Phase 6 Decisions
 
-1. **Unassigned Worker Offline Work:** Decide in Phase 5/6 whether offline operations submitted by a `FIELD_WORKER` *after* a supervisor unassigned them should result in a reviewable `ASSIGNMENT_CONFLICT` (preserving their captured field work for supervisor review) or an immediate `REJECTED_PERMANENT` (`403`) error.
-2. **Idempotent Same-Value Status Update:** Confirm in Phase 6 whether two workers both marking a job `COMPLETED` offline (`v5 -> v6` and stale `baseVersion: 5` also requesting `COMPLETED`) should auto-converge as a safe idempotent state match or raise a `STATE_TRANSITION_CONFLICT`.
-3. **Auto-Merge Notification:** Decide whether Phase 6 safe auto-merges (`field_history` non-overlapping updates) should emit an informational notice in `audit_logs` only, or also show a non-blocking "Auto-merged" badge in the client UI.
+1. **Unassigned Worker Offline Work:** Server checks active assignment before exposing `serverData` or inserting conflict records; unassigned worker operations receive `REJECTED_PERMANENT` (`NOT_ASSIGNED_TO_JOB`), never leak current server snapshots, and `ACCESS_REVOKED` cleans cached worker state once pending operations are discarded or settled.
+2. **Idempotent Same-Value Status Update:** Competing edits touching `status` (even with identical target value) trigger `STATE_TRANSITION_CONFLICT` when `field_history` shows `status` changed since `baseVersion`, keeping state transitions explicit and audited.
+3. **Auto-Merge Notification:** Safe field-history merges log `OP_AUTO_MERGED` in `audit_logs` and return `autoMerged: true` in `POST /api/sync/push` operation results.
+4. **Original Receipt Immutability:** Resolving a conflict claims a distinct `resolutionOperationId` (`operation_type = 'RESOLVE_CONFLICT'`) rather than mutating the worker's original `CONFLICT` receipt in `operations`.

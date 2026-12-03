@@ -138,13 +138,23 @@ describe('Phase 2 Extended Schema, Versioning, History, and Commit-Safe Feed', (
     const freshPool = createPool(freshUrl.toString());
     try {
       const firstRun = await runMigrations(freshPool);
-      expect(firstRun).toEqual(['001_phase1_core.sql', '002_phase2_extended.sql']);
+      expect(firstRun).toEqual([
+        '001_phase1_core.sql',
+        '002_phase2_extended.sql',
+        '003_phase6_conflict_hardening.sql',
+      ]);
 
       // Verify idempotent second run executes nothing
       const secondRun = await runMigrations(freshPool);
       expect(secondRun).toEqual([]);
 
-      // Execute Phase 2 down/rollback script and verify Phase 1 tables remain intact
+      // Execute Phase 6 and Phase 2 down/rollback scripts in reverse order and verify Phase 1 tables remain intact
+      const phase6DownSql = await fs.readFile(
+        path.resolve(__dirname, '..', 'migrations', 'rollback', '003_phase6_conflict_hardening_down.sql'),
+        'utf8'
+      );
+      await freshPool.query(phase6DownSql);
+
       const downSql = await fs.readFile(
         path.resolve(__dirname, '..', 'migrations', 'rollback', '002_phase2_extended_down.sql'),
         'utf8'
@@ -162,9 +172,9 @@ describe('Phase 2 Extended Schema, Versioning, History, and Commit-Safe Feed', (
         'users',
       ]);
 
-      // Re-apply Phase 2 forward migration
+      // Re-apply Phase 2 + Phase 6 forward migrations
       const reApplied = await runMigrations(freshPool);
-      expect(reApplied).toEqual(['002_phase2_extended.sql']);
+      expect(reApplied).toEqual(['002_phase2_extended.sql', '003_phase6_conflict_hardening.sql']);
     } finally {
       await freshPool.end();
       await adminPool.query(`DROP DATABASE IF EXISTS ${freshDbName}`);

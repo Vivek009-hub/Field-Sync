@@ -17,11 +17,13 @@ import { createNoteRepository } from './repositories/noteRepo.js';
 import { createOperationRepository } from './repositories/operationRepo.js';
 import { createUserRepository } from './repositories/userRepo.js';
 import { createAuthRouter } from './routes/authRoutes.js';
+import { createConflictsRouter } from './routes/conflictRoutes.js';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createJobsRouter } from './routes/jobRoutes.js';
 import { createSyncRouter } from './routes/syncRoutes.js';
 import { createAuthService } from './services/authService.js';
 import { createChecklistService } from './services/checklistService.js';
+import { createConflictService } from './services/conflictService.js';
 import { createJobService } from './services/jobService.js';
 import { createNoteService } from './services/noteService.js';
 import { createSyncService } from './services/syncService.js';
@@ -63,10 +65,24 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
       operationRepo,
       conflictRepo,
       auditRepo,
+      fieldHistoryRepo,
       changeFeedRepo,
       jobService,
       checklistService,
       noteService,
+    });
+  const conflictService =
+    overrides.conflictService ??
+    createConflictService({
+      pool,
+      conflictRepo,
+      operationRepo,
+      jobRepo,
+      checklistRepo,
+      auditRepo,
+      changeFeedRepo,
+      jobService,
+      checklistService,
     });
 
   const requireAuth = createAuthMiddleware({ config, userRepo });
@@ -102,6 +118,7 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
   );
   app.use('/api/jobs', createJobsRouter({ jobService, requireAuth }));
   app.use('/api/sync', createSyncRouter({ syncService, requireAuth }));
+  app.use('/api/conflicts', createConflictsRouter({ conflictService, requireAuth }));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logger));

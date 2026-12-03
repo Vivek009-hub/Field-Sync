@@ -124,16 +124,86 @@ test.describe('Phase 5 Full-Stack Bidirectional Sync E2E (Real Server + PostgreS
       await expect(pageSup.getByTestId('detail-server-version')).toContainText('v3');
       await expect(pageSup.getByText('E2E offline seal check OK')).toBeVisible();
 
-      // 6. Conflict scenario: Worker1 goes offline (sees v3), Supervisor changes priority online (v3 -> v4),
-      // then Worker1 completes job offline (stale baseVersion 3) and reconnects -> CONFLICT_DETECTED!
+      // 6. Disjoint field-history auto-merge: Worker1 goes offline at v3 (IN_PROGRESS, MEDIUM),
+      // Supervisor changes priority online to CRITICAL (v3 -> v4), while Worker1 completes job offline
+      // (stale baseVersion 3, disjoint field 'status'). On reconnect, server auto-merges to v5!
       await contextWorker.setOffline(true);
       await pageSup.getByLabel('Priority:').selectOption('CRITICAL');
       await expect(pageSup.getByTestId('detail-server-version')).toContainText('v4');
 
       await pageWorker.getByRole('button', { name: /Complete Inspection/i }).click();
       await contextWorker.setOffline(false);
+      await expect(pageWorker.getByTestId('pending-count-badge')).toContainText('0 Pending Changes');
+      await expect(pageWorker.getByTestId('detail-server-version')).toContainText('v5');
+      await expect(pageWorker.getByTestId('detail-business-status')).toContainText('COMPLETED');
+
+      await pageSup.getByTestId('sync-now-button').click();
+      await expect(pageSup.getByTestId('detail-business-status')).toContainText('COMPLETED');
+      await expect(pageSup.getByTestId('detail-server-version')).toContainText('v5');
+
+      // 7. Competing same-field conflict -> Supervisor ConflictPanel resolution -> Worker convergence:
+      // Create a second isolated job so both Supervisor and Worker1 edit status concurrently.
+      const conflictJobTitle = `E2E Conflict Resolution ${Date.now()}`;
+      const supLogin3 = await request.post('http://127.0.0.1:4000/api/auth/login', {
+        data: { email: 'supervisor@fieldsync.local', password: DEV_SEED_PASSWORD },
+      });
+      const { csrfToken: supCsrf3 } = await supLogin3.json();
+      const job2Res = await request.post('http://127.0.0.1:4000/api/jobs', {
+        headers: { 'X-CSRF-Token': supCsrf3 },
+        data: {
+          title: conflictJobTitle,
+          description: 'Phase 6 same-field conflict E2E job',
+          equipmentId: 'EQ-E2E-6',
+          location: 'Test Bay 6',
+          priority: 'MEDIUM',
+        },
+      });
+      expect(job2Res.status()).toBe(201);
+      const { job: job2 } = await job2Res.json();
+
+      const assignJob2Res = await request.patch(`http://127.0.0.1:4000/api/jobs/${job2.id}/assign`, {
+        headers: { 'X-CSRF-Token': supCsrf3 },
+        data: { expectedVersion: 1, assigneeIds: [worker1User.id] },
+      });
+      expect(assignJob2Res.status()).toBe(200);
+
+      // Both clients sync to pull job2 at v2 (ASSIGNED)
+      await pageWorker.getByTestId('sync-now-button').click();
+      await expect(pageWorker.getByTestId(`job-card-${job2.id}`)).toBeVisible();
+      await pageWorker.getByTestId(`job-card-${job2.id}`).click();
+
+      await pageSup.getByTestId('sync-now-button').click();
+      await expect(pageSup.getByTestId(`job-card-${job2.id}`)).toBeVisible();
+      await pageSup.getByTestId(`job-card-${job2.id}`).click();
+
+      // Worker1 goes offline; Supervisor moves job2 to IN_PROGRESS (v2 -> v3); Worker1 moves job2 to IN_PROGRESS offline (stale v2)
+      await contextWorker.setOffline(true);
+      await pageSup.getByRole('button', { name: /Start Inspection/i }).click();
+      await expect(pageSup.getByTestId('detail-server-version')).toContainText('v3');
+
+      await pageWorker.getByRole('button', { name: /Start Inspection/i }).click();
+      await contextWorker.setOffline(false);
       await expect(pageWorker.getByTestId('detail-sync-status')).toContainText('CONFLICT_DETECTED');
       await expect(pageWorker.getByTestId('operation-queue-list')).toContainText('CONFLICT');
+
+      // Supervisor refreshes ConflictPanel, inspects three-way comparison for job2, and resolves via Manual Override -> COMPLETED + CRITICAL
+      await pageSup.getByTestId('refresh-conflicts-btn').click();
+      const conflictPanel = pageSup.getByTestId('conflict-review-panel');
+      const job2ConflictCard = conflictPanel.locator(`[data-entity-id="${job2.id}"]`);
+      await expect(job2ConflictCard).toContainText('STATE_TRANSITION_CONFLICT');
+      await job2ConflictCard.getByLabel('Override Status').selectOption('COMPLETED');
+      await job2ConflictCard.getByLabel('Override Priority').selectOption('CRITICAL');
+      await job2ConflictCard.getByRole('button', { name: 'Manual Override' }).click();
+
+      await expect(pageSup.getByTestId('conflict-action-success')).toContainText('MANUAL_OVERRIDE');
+      await expect(pageSup.getByTestId('detail-business-status')).toContainText('COMPLETED');
+      await expect(pageSup.getByTestId('detail-server-version')).toContainText('v4');
+
+      // Worker1 syncs -> pulls resolution & canonical snapshot -> CONFLICT closes to ACKNOWLEDGED (0 Pending Changes, v4 COMPLETED)
+      await pageWorker.getByTestId('sync-now-button').click();
+      await expect(pageWorker.getByTestId('pending-count-badge')).toContainText('0 Pending Changes');
+      await expect(pageWorker.getByTestId('detail-server-version')).toContainText('v4');
+      await expect(pageWorker.getByTestId('detail-business-status')).toContainText('COMPLETED');
     } finally {
       await contextWorker.close();
       await contextSup.close();

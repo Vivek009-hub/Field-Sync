@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { withTransaction } from '../db/pool.js';
 import { hashCanonicalPayload } from '../utils/canonicalHash.js';
 import { AppError } from '../utils/errors.js';
+import { validateStatusTransition } from './jobService.js';
 
 export const MAX_SYNC_BATCH_SIZE = 25;
 export const MAX_PULL_LIMIT = 100;
@@ -87,6 +88,7 @@ export function createSyncService({
   operationRepo,
   conflictRepo,
   auditRepo,
+  fieldHistoryRepo,
   changeFeedRepo,
   jobService,
   checklistService,
@@ -358,16 +360,20 @@ export function createSyncService({
         return outcome;
       }
 
-      // Conservative Phase 5 conflict detection for job mutations
+      // Phase 6 field-history merge & conflict detection for job mutations
       if (op.entityType === 'job') {
+        let effectiveExpectedVersion = op.baseVersion;
+        let autoMerged = false;
+
         if (jobRow.version !== op.baseVersion) {
-          const conflictType =
+          const targetField =
             op.operationType === 'UPDATE_STATUS'
-              ? 'STATE_TRANSITION_CONFLICT'
-              : op.operationType === 'ASSIGN_WORKER'
-                ? 'ASSIGNMENT_CONFLICT'
-                : 'STALE_BASE_VERSION';
-          const reason = `Server job version (${jobRow.version}) differs from operation baseVersion (${op.baseVersion}).`;
+              ? 'status'
+              : op.operationType === 'UPDATE_PRIORITY'
+                ? 'priority'
+                : op.operationType === 'ASSIGN_WORKER'
+                  ? 'assignees'
+                  : null;
 
           const serverSnapshot = {
             title: jobRow.title,
@@ -376,61 +382,108 @@ export function createSyncService({
             version: jobRow.version,
           };
 
-          const conflict = await conflictRepo.createConflict(
-            {
+          const historyEval =
+            op.baseVersion >= 1 && op.baseVersion < jobRow.version && fieldHistoryRepo
+              ? await fieldHistoryRepo.reconstructBaseData(
+                  'job',
+                  op.entityId,
+                  op.baseVersion,
+                  jobRow.version,
+                  serverSnapshot,
+                  client
+                )
+              : { historyAvailable: false, changedFields: [], baseData: null };
+
+          const canAttemptDisjointMerge =
+            historyEval.historyAvailable &&
+            targetField !== null &&
+            !historyEval.changedFields.includes(targetField);
+
+          let transitionValidAgainstLatest = true;
+          let transitionReason = null;
+          if (canAttemptDisjointMerge && op.operationType === 'UPDATE_STATUS') {
+            try {
+              validateStatusTransition({
+                currentStatus: jobRow.status,
+                nextStatus: op.payload.status,
+                actorRole: actor.role,
+              });
+            } catch (err) {
+              transitionValidAgainstLatest = false;
+              transitionReason = err.message;
+            }
+          }
+
+          if (canAttemptDisjointMerge && transitionValidAgainstLatest) {
+            effectiveExpectedVersion = jobRow.version;
+            autoMerged = true;
+          } else {
+            const conflictType =
+              op.operationType === 'UPDATE_STATUS'
+                ? 'STATE_TRANSITION_CONFLICT'
+                : op.operationType === 'ASSIGN_WORKER'
+                  ? 'ASSIGNMENT_CONFLICT'
+                  : historyEval.historyAvailable
+                    ? 'SAME_FIELD_CONFLICT'
+                    : 'STALE_BASE_VERSION';
+
+            const reason = !historyEval.historyAvailable
+              ? `Field history unavailable between baseVersion (${op.baseVersion}) and server version (${jobRow.version}); conservative conflict created.`
+              : !transitionValidAgainstLatest
+                ? transitionReason
+                : `Competing edit on field '${targetField}' between baseVersion (${op.baseVersion}) and server version (${jobRow.version}).`;
+
+            const conflict = await conflictRepo.createConflict(
+              {
+                entityType: op.entityType,
+                entityId: op.entityId,
+                jobId: resolvedJobId,
+                operationId: op.operationId,
+                serverVersion: jobRow.version,
+                incomingVersion: op.baseVersion,
+                conflictType,
+                fieldName: targetField,
+                reason,
+                baseData: historyEval.baseData,
+                serverData: serverSnapshot,
+                incomingData: op.payload,
+              },
+              client
+            );
+
+            const outcome = buildConflictOutcome({
+              operationId: op.operationId,
               entityType: op.entityType,
               entityId: op.entityId,
-              jobId: resolvedJobId,
-              operationId: op.operationId,
-              serverVersion: jobRow.version,
-              incomingVersion: op.baseVersion,
+              conflictId: conflict.id,
               conflictType,
-              fieldName:
-                op.operationType === 'UPDATE_STATUS'
-                  ? 'status'
-                  : op.operationType === 'UPDATE_PRIORITY'
-                    ? 'priority'
-                    : null,
-              reason,
-              baseData: null,
+              serverVersion: jobRow.version,
               serverData: serverSnapshot,
-              incomingData: op.payload,
-            },
-            client
-          );
+              reason,
+              duplicate: false,
+            });
 
-          const outcome = buildConflictOutcome({
-            operationId: op.operationId,
-            entityType: op.entityType,
-            entityId: op.entityId,
-            conflictId: conflict.id,
-            conflictType,
-            serverVersion: jobRow.version,
-            serverData: serverSnapshot,
-            reason,
-            duplicate: false,
-          });
-
-          await finalizeClaimedOperationTx(client, {
-            opId: op.operationId,
-            status: 'CONFLICT',
-            resultVersion: null,
-            outcomePayload: outcome,
-            jobId: resolvedJobId,
-          });
-          await auditRepo.insert(
-            {
-              userId: actor.id,
-              entityType: op.entityType,
-              entityId: op.entityId,
-              operationId: op.operationId,
-              action: 'OP_CONFLICTED',
-              oldData: null,
-              newData: { conflictType, serverVersion: jobRow.version, baseVersion: op.baseVersion },
-            },
-            client
-          );
-          return outcome;
+            await finalizeClaimedOperationTx(client, {
+              opId: op.operationId,
+              status: 'CONFLICT',
+              resultVersion: null,
+              outcomePayload: outcome,
+              jobId: resolvedJobId,
+            });
+            await auditRepo.insert(
+              {
+                userId: actor.id,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                operationId: op.operationId,
+                action: 'OP_CONFLICTED',
+                oldData: historyEval.baseData,
+                newData: { conflictType, serverVersion: jobRow.version, baseVersion: op.baseVersion },
+              },
+              client
+            );
+            return outcome;
+          }
         }
 
         try {
@@ -440,7 +493,7 @@ export function createSyncService({
               client,
               actor,
               op.entityId,
-              { expectedVersion: op.baseVersion, status: op.payload.status },
+              { expectedVersion: effectiveExpectedVersion, status: op.payload.status },
               op.operationId
             );
           } else if (op.operationType === 'UPDATE_PRIORITY') {
@@ -448,7 +501,7 @@ export function createSyncService({
               client,
               actor,
               op.entityId,
-              { expectedVersion: op.baseVersion, priority: op.payload.priority },
+              { expectedVersion: effectiveExpectedVersion, priority: op.payload.priority },
               op.operationId
             );
           } else if (op.operationType === 'ASSIGN_WORKER') {
@@ -456,7 +509,7 @@ export function createSyncService({
               client,
               actor,
               op.entityId,
-              { expectedVersion: op.baseVersion, assigneeIds: op.payload.assigneeIds || [] },
+              { expectedVersion: effectiveExpectedVersion, assigneeIds: op.payload.assigneeIds || [] },
               op.operationId
             );
           } else {
@@ -467,14 +520,32 @@ export function createSyncService({
             });
           }
 
-          const outcome = buildAppliedOutcome({
-            operationId: op.operationId,
-            entityType: op.entityType,
-            entityId: op.entityId,
-            resultVersion: updatedJob.version,
-            processedAt: new Date().toISOString(),
-            duplicate: false,
-          });
+          if (autoMerged) {
+            await auditRepo.insert(
+              {
+                userId: actor.id,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                operationId: op.operationId,
+                action: 'OP_AUTO_MERGED',
+                oldData: { baseVersion: op.baseVersion },
+                newData: { mergedOntoVersion: effectiveExpectedVersion, resultVersion: updatedJob.version },
+              },
+              client
+            );
+          }
+
+          const outcome = {
+            ...buildAppliedOutcome({
+              operationId: op.operationId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              resultVersion: updatedJob.version,
+              processedAt: new Date().toISOString(),
+              duplicate: false,
+            }),
+            autoMerged,
+          };
 
           await finalizeClaimedOperationTx(client, {
             opId: op.operationId,
@@ -526,69 +597,97 @@ export function createSyncService({
           });
         }
 
-        if (itemRow.deletedAt || itemRow.version !== op.baseVersion) {
-          const conflictType = itemRow.deletedAt ? 'DELETE_CONFLICT' : 'SAME_FIELD_CONFLICT';
-          const reason = itemRow.deletedAt
-            ? 'Checklist item was deleted on the server.'
-            : `Checklist item version (${itemRow.version}) differs from baseVersion (${op.baseVersion}).`;
+        let effectiveItemVersion = op.baseVersion;
+        let autoMergedItem = false;
 
+        if (itemRow.deletedAt || itemRow.version !== op.baseVersion) {
           const serverData = {
             isCompleted: itemRow.isCompleted,
             description: itemRow.description,
+            sortOrder: itemRow.sortOrder,
             deletedAt: itemRow.deletedAt,
             version: itemRow.version,
           };
 
-          const conflict = await conflictRepo.createConflict(
-            {
+          const itemHistoryEval =
+            !itemRow.deletedAt && op.baseVersion >= 1 && op.baseVersion < itemRow.version && fieldHistoryRepo
+              ? await fieldHistoryRepo.reconstructBaseData(
+                  'checklist_item',
+                  op.entityId,
+                  op.baseVersion,
+                  itemRow.version,
+                  serverData,
+                  client
+                )
+              : { historyAvailable: false, changedFields: [], baseData: null };
+
+          const canAutoMergeItem =
+            !itemRow.deletedAt &&
+            itemHistoryEval.historyAvailable &&
+            !itemHistoryEval.changedFields.includes('isCompleted');
+
+          if (canAutoMergeItem) {
+            effectiveItemVersion = itemRow.version;
+            autoMergedItem = true;
+          } else {
+            const conflictType = itemRow.deletedAt ? 'DELETE_CONFLICT' : 'SAME_FIELD_CONFLICT';
+            const reason = itemRow.deletedAt
+              ? 'Checklist item was deleted on the server.'
+              : itemHistoryEval.historyAvailable
+                ? `Competing edit on checklist item completion between baseVersion (${op.baseVersion}) and server version (${itemRow.version}).`
+                : `Checklist item history unavailable between baseVersion (${op.baseVersion}) and server version (${itemRow.version}).`;
+
+            const conflict = await conflictRepo.createConflict(
+              {
+                entityType: op.entityType,
+                entityId: op.entityId,
+                jobId: resolvedJobId,
+                operationId: op.operationId,
+                serverVersion: itemRow.version,
+                incomingVersion: op.baseVersion,
+                conflictType,
+                fieldName: itemRow.deletedAt ? 'deletedAt' : 'isCompleted',
+                reason,
+                baseData: itemHistoryEval.baseData,
+                serverData,
+                incomingData: op.payload,
+              },
+              client
+            );
+
+            const outcome = buildConflictOutcome({
+              operationId: op.operationId,
               entityType: op.entityType,
               entityId: op.entityId,
-              jobId: resolvedJobId,
-              operationId: op.operationId,
-              serverVersion: itemRow.version,
-              incomingVersion: op.baseVersion,
+              conflictId: conflict.id,
               conflictType,
-              fieldName: itemRow.deletedAt ? 'deletedAt' : 'isCompleted',
-              reason,
-              baseData: null,
+              serverVersion: itemRow.version,
               serverData,
-              incomingData: op.payload,
-            },
-            client
-          );
+              reason,
+              duplicate: false,
+            });
 
-          const outcome = buildConflictOutcome({
-            operationId: op.operationId,
-            entityType: op.entityType,
-            entityId: op.entityId,
-            conflictId: conflict.id,
-            conflictType,
-            serverVersion: itemRow.version,
-            serverData,
-            reason,
-            duplicate: false,
-          });
-
-          await finalizeClaimedOperationTx(client, {
-            opId: op.operationId,
-            status: 'CONFLICT',
-            resultVersion: null,
-            outcomePayload: outcome,
-            jobId: resolvedJobId,
-          });
-          await auditRepo.insert(
-            {
-              userId: actor.id,
-              entityType: op.entityType,
-              entityId: op.entityId,
-              operationId: op.operationId,
-              action: 'OP_CONFLICTED',
-              oldData: null,
-              newData: { conflictType, serverVersion: itemRow.version },
-            },
-            client
-          );
-          return outcome;
+            await finalizeClaimedOperationTx(client, {
+              opId: op.operationId,
+              status: 'CONFLICT',
+              resultVersion: null,
+              outcomePayload: outcome,
+              jobId: resolvedJobId,
+            });
+            await auditRepo.insert(
+              {
+                userId: actor.id,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                operationId: op.operationId,
+                action: 'OP_CONFLICTED',
+                oldData: itemHistoryEval.baseData,
+                newData: { conflictType, serverVersion: itemRow.version },
+              },
+              client
+            );
+            return outcome;
+          }
         }
 
         try {
@@ -596,18 +695,36 @@ export function createSyncService({
             client,
             actor,
             op.entityId,
-            { expectedVersion: op.baseVersion, isCompleted: Boolean(op.payload.isCompleted) },
+            { expectedVersion: effectiveItemVersion, isCompleted: Boolean(op.payload.isCompleted) },
             op.operationId
           );
 
-          const outcome = buildAppliedOutcome({
-            operationId: op.operationId,
-            entityType: op.entityType,
-            entityId: op.entityId,
-            resultVersion: updatedItem.version,
-            processedAt: new Date().toISOString(),
-            duplicate: false,
-          });
+          if (autoMergedItem) {
+            await auditRepo.insert(
+              {
+                userId: actor.id,
+                entityType: op.entityType,
+                entityId: op.entityId,
+                operationId: op.operationId,
+                action: 'OP_AUTO_MERGED',
+                oldData: { baseVersion: op.baseVersion },
+                newData: { mergedOntoVersion: effectiveItemVersion, resultVersion: updatedItem.version },
+              },
+              client
+            );
+          }
+
+          const outcome = {
+            ...buildAppliedOutcome({
+              operationId: op.operationId,
+              entityType: op.entityType,
+              entityId: op.entityId,
+              resultVersion: updatedItem.version,
+              processedAt: new Date().toISOString(),
+              duplicate: false,
+            }),
+            autoMerged: autoMergedItem,
+          };
 
           await finalizeClaimedOperationTx(client, {
             opId: op.operationId,
@@ -790,11 +907,14 @@ export function createSyncService({
           }
         }
 
+        const resolvedOperations = await conflictRepo.findResolvedByActor(actor.id, client);
+
         await client.query('COMMIT');
         return {
           serverTime: new Date().toISOString(),
           ...feed,
           snapshots,
+          resolvedOperations,
         };
       } catch (err) {
         await client.query('ROLLBACK');

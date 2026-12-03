@@ -121,4 +121,28 @@ export const apiClient = {
     const data = await apiFetch('/api/jobs?limit=100', { method: 'GET' });
     return data.jobs || [];
   },
+
+  async fetchConflicts(status = 'OPEN', jobId = null) {
+    const params = new URLSearchParams({ status });
+    if (jobId) params.set('jobId', jobId);
+    const data = await apiFetch(`/api/conflicts?${params.toString()}`, { method: 'GET' });
+    return data.conflicts || [];
+  },
+
+  async fetchConflictDetail(conflictId) {
+    const data = await apiFetch(`/api/conflicts/${conflictId}`, { method: 'GET' });
+    return data.conflict;
+  },
+
+  async resolveConflict(conflictId, { expectedServerVersion, resolutionOperationId, resolutionAction, resolvedValues = null }) {
+    return apiFetch(`/api/conflicts/${conflictId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({
+        expectedServerVersion,
+        resolutionOperationId,
+        resolutionAction,
+        resolvedValues,
+      }),
+    });
+  },
 };

@@ -362,8 +362,9 @@ export function createQueueRepository(db) {
     },
 
     /**
-     * Manual retry preserving operationId, locked payload, and baseVersion.
-     * Unblocks dependents so FIFO chain resumes behind this operation.
+     * Manual retry preserving operationId and locked payload (or unlinking a
+     * resolved predecessor when retrying an explicitly reviewed BLOCKED child).
+     * Unblocks dependents only when retrying a normal FAILED/RETRY_WAIT head op.
      */
     async retryOperation(operationId) {
       return db.transaction('rw', db.operations, db.canonicalJobs, db.jobProjections, async () => {
@@ -371,16 +372,82 @@ export function createQueueRepository(db) {
         if (!op) throw new Error(`Operation ${operationId} not found.`);
         assertTransition(op.syncStatus, QUEUE_STATES.PENDING);
 
-        await db.operations.update(operationId, {
+        const patch = {
           syncStatus: QUEUE_STATES.PENDING,
           nextAttemptAt: null,
           lastError: null,
           conflictDetails: null,
-        });
+          blockedByOperationId: null,
+        };
+
+        if (op.syncStatus === QUEUE_STATES.BLOCKED && !op.payloadLocked) {
+          const canonical = await db.canonicalJobs.get(op.jobId);
+          if (canonical) {
+            patch.baseVersion = canonical.version;
+          }
+          if (op.predecessorOperationId) {
+            const pred = await db.operations.get(op.predecessorOperationId);
+            if (!pred || pred.syncStatus === QUEUE_STATES.ACKNOWLEDGED) {
+              patch.predecessorOperationId = null;
+            }
+          }
+        }
+
+        await db.operations.update(operationId, patch);
 
         await cascadeUnblockDependentsTx(db, operationId);
         await recomputeProjectionForJobTx(db, op.jobId);
         return db.operations.get(operationId);
+      });
+    },
+
+    /**
+     * Discards a non-in-flight local operation (e.g., CONFLICT, FAILED, or BLOCKED),
+     * flags/cleans dependents requiring manual review, and updates projection.
+     */
+    async discardOperation(operationId) {
+      return db.transaction('rw', db.operations, db.canonicalJobs, db.jobProjections, async () => {
+        const op = await db.operations.get(operationId);
+        if (!op) return null;
+        if (op.syncStatus === QUEUE_STATES.ACKNOWLEDGED || op.syncStatus === QUEUE_STATES.IN_FLIGHT) {
+          throw new InvalidQueueTransitionError(op.syncStatus, 'DISCARDED');
+        }
+
+        const directChildren = await db.operations
+          .where('predecessorOperationId')
+          .equals(operationId)
+          .toArray();
+
+        for (const child of directChildren) {
+          if (child.syncStatus !== QUEUE_STATES.ACKNOWLEDGED) {
+            await db.operations.update(child.operationId, {
+              syncStatus: child.payloadLocked ? QUEUE_STATES.FAILED : QUEUE_STATES.BLOCKED,
+              predecessorOperationId: child.payloadLocked ? child.predecessorOperationId : null,
+              blockedByOperationId: null,
+              lastError: child.payloadLocked
+                ? 'Predecessor operation discarded; please discard this failed operation.'
+                : 'Predecessor operation discarded; review against latest state and Retry or Discard.',
+            });
+          }
+        }
+
+        await db.operations.delete(operationId);
+
+        const remainingActive = await db.operations
+          .where('jobId')
+          .equals(op.jobId)
+          .and((item) => ACTIVE_UNACKNOWLEDGED_STATES.has(item.syncStatus))
+          .count();
+
+        const canonical = await db.canonicalJobs.get(op.jobId);
+        if (canonical && (canonical.serverTombstone || canonical.accessRevoked) && remainingActive === 0) {
+          await db.canonicalJobs.delete(op.jobId);
+          await db.jobProjections.delete(op.jobId);
+          return { discarded: true, operationId, jobRemoved: true };
+        }
+
+        await recomputeProjectionForJobTx(db, op.jobId);
+        return { discarded: true, operationId, jobRemoved: false };
       });
     },
   };

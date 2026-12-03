@@ -1,6 +1,6 @@
 # FieldSync — API & Naming Conventions
 
-> **Phase 5 Update** — Health, Auth, Core Job, and Bidirectional Sync endpoints (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`) below are **implemented**. Conflict-resolution and attachment endpoints remain **PLANNED / NOT IMPLEMENTED** for Phases 6–7.
+> **Phase 6 Update** — Health, Auth, Core Job, Bidirectional Sync (`/api/sync/push`, `/api/sync/pull`, `/api/sync/bootstrap`), and Conflict Review & Resolution (`/api/conflicts`, `/api/conflicts/:id`, `/api/conflicts/:id/resolve`) endpoints below are **implemented**. Attachment endpoints remain **PLANNED / NOT IMPLEMENTED** for Phase 7.
 
 ---
 
@@ -179,14 +179,15 @@ All cookie-authenticated mutating requests (`POST`, `PATCH`, `DELETE`, except `/
 | Method | Path | Auth / Role | Status Codes | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/sync/push` *(alias `/api/sync`)* | Authenticated + CSRF | `200`, `400`, `401`, `403`, `500` | Push bounded batch (`1..25` operations). Claims unique `operationId` transactionally via advisory lock + unique constraint, validates actor & payload hash, applies shared domain mutation or creates conservative conflict, and returns per-operation outcomes (`APPLIED`, `CONFLICT`, `REJECTED_PERMANENT`). |
-| `GET` | `/api/sync/pull` *(alias `/api/sync/changes`)* | Authenticated | `200`, `400`, `401` | Pull paginated (`1..100`) authorized `change_feed` events after `?cursor=<seq>`, hydrated `snapshots`, `nextCursor`, `hasMore`, and `requiresRebootstrap`. |
+| `GET` | `/api/sync/pull` *(alias `/api/sync/changes`)* | Authenticated | `200`, `400`, `401` | Pull paginated (`1..100`) authorized `change_feed` events after `?cursor=<seq>`, hydrated `snapshots`, `resolvedOperations`, `nextCursor`, `hasMore`, and `requiresRebootstrap`. |
 | `GET` | `/api/sync/bootstrap` | Authenticated | `200`, `401` | Consistent `REPEATABLE READ` snapshot of authorized jobs + `syncCursor` + `minRetainedSeq`. |
 
-### 2.5 Conflict Review & Resolution (Planned: Phase 6)
-| Method | Path | Auth / Role | Purpose |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/conflicts` | `ADMIN`, `SUPERVISOR` (or scoped summary for worker) | List conflicts (`status=OPEN\|UNDER_REVIEW\|RESOLVED`) with `baseData`, `serverData`, `incomingData`, and involved users. |
-| `POST` | `/api/conflicts/:id/resolve` | `ADMIN`, `SUPERVISOR` | Record resolution (`ACCEPT_SERVER`, `ACCEPT_INCOMING`, `MERGE_SELECTED`, `MANUAL_OVERRIDE`), update entity version, emit `change_feed`, and log to `audit_logs`. |
+### 2.5 Conflict Review & Resolution (Implemented: Phase 6)
+| Method | Path | Auth / Role | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/conflicts` | `ADMIN`, `SUPERVISOR` | `200`, `400`, `401`, `403` | List conflicts filtered by `status` (`OPEN\|UNDER_REVIEW\|RESOLVED`, default `OPEN`) and optional `jobId`, with three-way `baseData`, `serverData`, and `incomingData`. |
+| `GET` | `/api/conflicts/:id` | `ADMIN`, `SUPERVISOR` | `200`, `400`, `401`, `403`, `404` | Retrieve full three-way detail for a single conflict record. |
+| `POST` | `/api/conflicts/:id/resolve` | `ADMIN`, `SUPERVISOR` + CSRF | `200`, `400`, `401`, `403`, `404`, `409`, `422` | Resolve an open conflict via `ACCEPT_SERVER`, `ACCEPT_INCOMING`, `MERGE_SELECTED`, or `MANUAL_OVERRIDE`. Requires `expectedServerVersion` (returns `409 STALE_RESOLUTION_VERSION` on mismatch) and stable `resolutionOperationId` (idempotent replay, advisory-locked concurrency, forbids `DELETE_CONFLICT` resurrection with `422`), writes `CONFLICT_RESOLVED` audit log & `change_feed`, and leaves the original `operations` receipt immutable. |
 
 ### 2.6 Attachments (Planned: Phase 7 — Design TBD)
 Attachment endpoints will be finalized in Phase 7 alongside the object-storage adapter decision:
