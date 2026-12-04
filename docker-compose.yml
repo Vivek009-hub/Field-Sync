@@ -74,7 +74,7 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-fieldsyncminio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD when using s3 profile}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-fieldsync_minio_dev_only}
     ports:
       - "9000:9000"
       - "9001:9001"
