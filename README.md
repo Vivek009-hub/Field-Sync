@@ -79,7 +79,7 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 | **Phase 7** | Reliable attachment upload queue, integrity checksums, object storage integration | **Completed** |
 | **Phase 8** | Failure simulation suite, chaos/fault-injection testing, reliability metric verification | **Completed** |
 | **Phase 9** | Product UI & synchronization transparency (Sync Center, Supervisor dispatch, Admin users, mobile/a11y polish) | **Completed** |
-| **Phase 10** | Deployment containers (Docker/Compose/Nginx), GitHub Actions CI, operations runbook & live demo rehearsal | **Completed** *(local Docker engine unavailable; CI & E2E verified locally)* |
+| **Phase 10** | Deployment containers (Docker/Compose/Nginx), GitHub Actions CI, operations runbook & live demo rehearsal | **Completed** |
 
 ---
 
