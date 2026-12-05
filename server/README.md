@@ -41,6 +41,9 @@ npm run seed
 npm test
 npm run test:reliability
 
+# Opt-in live S3 / Supabase Storage smoke probe (does not run in CI; requires STORAGE_S3_* env vars)
+npm run test:s3:live
+
 # Start HTTP server
 npm start
 ```

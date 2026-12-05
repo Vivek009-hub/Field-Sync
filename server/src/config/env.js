@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { assertValidS3Endpoint } from '../storage/objectStorageAdapter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,7 +53,7 @@ const envSchema = z.object({
   STORAGE_LOCAL_DIR: z.string().default(path.join(SERVER_ROOT, 'storage', 'attachments')),
   STORAGE_S3_ENDPOINT: z.string().optional(),
   STORAGE_S3_BUCKET: z.string().optional(),
-  STORAGE_S3_REGION: z.string().default('us-east-1'),
+  STORAGE_S3_REGION: z.string().optional(),
   STORAGE_S3_ACCESS_KEY: z.string().optional(),
   STORAGE_S3_SECRET_KEY: z.string().optional(),
   ATTACHMENT_MAX_BYTES: z.coerce.number().int().positive().max(25 * 1024 * 1024).default(10 * 1024 * 1024),
@@ -99,6 +100,31 @@ export function loadConfig(overrides = {}) {
     throw new Error('ENABLE_FAULT_INJECTION cannot be enabled in production.');
   }
 
+  let s3Config = {
+    endpoint: data.STORAGE_S3_ENDPOINT?.trim() || null,
+    bucket: data.STORAGE_S3_BUCKET?.trim() || null,
+    region: data.STORAGE_S3_REGION?.trim() || null,
+    accessKey: data.STORAGE_S3_ACCESS_KEY?.trim() || null,
+    secretKey: data.STORAGE_S3_SECRET_KEY?.trim() || null,
+  };
+
+  if (data.STORAGE_PROVIDER === 's3') {
+    const missing = [];
+    if (!s3Config.endpoint) missing.push('STORAGE_S3_ENDPOINT');
+    if (!s3Config.bucket) missing.push('STORAGE_S3_BUCKET');
+    if (!s3Config.region) missing.push('STORAGE_S3_REGION');
+    if (!s3Config.accessKey) missing.push('STORAGE_S3_ACCESS_KEY');
+    if (!s3Config.secretKey) missing.push('STORAGE_S3_SECRET_KEY');
+    if (missing.length > 0) {
+      throw new Error(`Invalid S3 storage configuration: missing ${missing.join(', ')}`);
+    }
+
+    s3Config = {
+      ...s3Config,
+      endpoint: assertValidS3Endpoint(s3Config.endpoint, s3Config.bucket),
+    };
+  }
+
   return Object.freeze({
     nodeEnv: data.NODE_ENV,
     isProduction,
@@ -120,13 +146,7 @@ export function loadConfig(overrides = {}) {
     devSeedPassword: data.DEV_SEED_PASSWORD,
     storageProvider: data.STORAGE_PROVIDER,
     storageLocalDir: path.resolve(data.STORAGE_LOCAL_DIR),
-    storageS3: {
-      endpoint: data.STORAGE_S3_ENDPOINT || null,
-      bucket: data.STORAGE_S3_BUCKET || null,
-      region: data.STORAGE_S3_REGION,
-      accessKey: data.STORAGE_S3_ACCESS_KEY || null,
-      secretKey: data.STORAGE_S3_SECRET_KEY || null,
-    },
+    storageS3: s3Config,
     attachmentMaxBytes: data.ATTACHMENT_MAX_BYTES,
     attachmentOrphanTtlMs: data.ATTACHMENT_ORPHAN_TTL_MS,
   });

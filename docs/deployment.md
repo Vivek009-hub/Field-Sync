@@ -54,18 +54,18 @@ For attachment durability, pair database backups with snapshots/replication of `
 4. **Payload Limits & Attachment Storage:**
    - JSON API limit: `BODY_LIMIT=100kb` (sync push batches capped at `MAX_SYNC_BATCH_SIZE = 25`).
    - Attachment binary upload limit: `ATTACHMENT_MAX_BYTES=10485760` (10 MB) aligned with Nginx `client_max_body_size 15m`.
-   - Ensure host/volume permissions restrict `/app/storage/attachments` strictly to runtime UID (`node`), and keep S3 buckets private (blocked public ACLs, least-privilege IAM key for Put/Get/Head/Delete only).
+   - Ensure host/volume permissions restrict `/app/storage/attachments` strictly to runtime UID (`node`), and keep Supabase Storage / S3 buckets private (public bucket access disabled; server-side S3 keys configured only on the backend).
 5. **Fault Injection Disabled:** `ENABLE_FAULT_INJECTION=true` throws a fatal startup error when `NODE_ENV=production`. Never enable fault middleware in production.
-6. **Structured Logging & Privacy:** Server emits single-line JSON logs with `timestamp`, `level`, `event`, `requestId`, `userId`, `statusCode`, `durationMs`, and `operationIds` on push/conflict/attachment requests. Passwords, JWTs, cookies, CSRF tokens, and connection strings are redacted (`logger.js`), and offline operation payloads / attachment contents are excluded from HTTP access logs.
+6. **Structured Logging & Privacy:** Server emits single-line JSON logs with `timestamp`, `level`, `event`, `requestId`, `userId`, `statusCode`, `durationMs`, and `operationIds` on push/conflict/attachment requests. Passwords, JWTs, cookies, CSRF tokens, S3 keys, and connection strings are redacted (`logger.js`), and offline operation payloads / attachment contents are excluded from HTTP access logs.
 
 ---
 
-## 4. Provider-Neutral Deployment Steps
+## 4. Provider Deployment & Supabase Storage Setup
 
-> Note: Neither cloud resources nor external accounts were provisioned by automated tooling; verify secrets and TLS termination before exposing any public endpoint.
+> Note: Neither cloud resources nor external accounts are provisioned by automated tooling; complete dashboard steps manually and never expose secrets or bypass authentication.
 
-### Option A: Single VM / Container Host (Docker Compose)
-1. Copy `.env.docker.example` to `.env` and populate strong random values for `POSTGRES_PASSWORD` and `JWT_SECRET` (32+ chars), set `COOKIE_SECURE=true`, `CORS_ORIGINS=https://your-domain.example`, and `STORAGE_PROVIDER=local` (or `s3`).
+### Option A: Single VM / Container Host (Docker Compose — Local Disk Default)
+1. Copy `.env.docker.example` to `.env` and populate strong random values for `POSTGRES_PASSWORD` and `JWT_SECRET` (32+ chars), set `COOKIE_SECURE=true`, `CORS_ORIGINS=https://your-domain.example`, and keep `STORAGE_PROVIDER=local` (or provide all five `STORAGE_S3_*` variables with `STORAGE_PROVIDER=s3`).
 2. Start PostgreSQL and run explicit migrations:
    ```bash
    docker compose up -d postgres
@@ -75,11 +75,53 @@ For attachment durability, pair database backups with snapshots/replication of `
    ```bash
    docker compose up -d --build api web
    ```
-4. Place a TLS terminator (Nginx/Caddy/Cloudflare Tunnel) in front of `127.0.0.1:8080` over HTTPS and confirm `GET https://your-domain.example/api/ready` returns `200 OK`.
+4. Place a TLS terminator (Nginx/Caddy) in front of `127.0.0.1:8080` over HTTPS and confirm `GET https://your-domain.example/api/ready` returns `200 OK`.
 
-### Option B: Managed PaaS (Render, Fly.io, Railway, Cloud Run + Managed Postgres 17 + S3/R2)
-1. Provision Managed **PostgreSQL 17** and a **private S3/R2 bucket** (no public bucket access).
-2. Configure backend service from `./server/Dockerfile`:
-   - `NODE_ENV=production`, `DATABASE_URL=...`, `JWT_SECRET=...`, `COOKIE_SECURE=true`, `TRUST_PROXY=1`, `CORS_ORIGINS=https://<frontend-origin>`, `STORAGE_PROVIDER=s3`, `STORAGE_S3_ENDPOINT`, `STORAGE_S3_BUCKET`, `STORAGE_S3_REGION`, `STORAGE_S3_ACCESS_KEY`, `STORAGE_S3_SECRET_KEY`.
-3. Configure release command: `node src/db/migrate.js` and health check `/api/ready`.
-4. Serve `./client/Dockerfile` (or deploy `client/dist` behind an edge CDN proxying `/api/*` to the backend origin with `/service-worker.js` set to `Cache-Control: no-cache`).
+### Option B: Cloud Stack (Vercel Frontend + Render Backend + Neon PostgreSQL + Supabase Storage)
+
+#### 1. Supabase Storage Dashboard Setup (Manual User Steps)
+1. Sign in to Supabase and select or create a dedicated Supabase project for FieldSync object storage (PostgreSQL stays on Neon; do **not** enable Supabase Auth or expose Supabase keys in the browser).
+2. Open **Storage** -> create a **private** bucket named `fieldsync-attachments` (**keep Public bucket disabled**; downloads remain gated by FieldSync backend authorization via `/api/attachments/:id/download`).
+3. Configure the bucket file-size limit in Supabase Storage settings to match or exceed `ATTACHMENT_MAX_BYTES` (`10485760` bytes / 10 MB), and verify your current Supabase plan quotas and billing limits directly in the dashboard.
+4. Open **Storage Settings -> S3 Access Keys** (enabling S3 access if needed) and record:
+   - Exact **S3 Endpoint** (`https://<project-ref>.storage.supabase.co/storage/v1/s3` — do **not** append `/fieldsync-attachments` to the endpoint)
+   - Exact **Region** shown in the Supabase S3 settings
+   - New **S3 Access Key ID** and **S3 Secret Access Key** (verify whether S3 keys carry project-wide storage privileges in Supabase rather than single-bucket scope; never substitute an anon key, publishable key, service-role key, or database password).
+
+#### 2. Render Backend Environment Variables (`./server/Dockerfile` or Node Service)
+Configure all secrets strictly on Render (never commit to Git or `VITE_*` client env):
+- `NODE_ENV=production`
+- `DATABASE_URL=<neon-postgres-connection-string>`
+- `JWT_SECRET=<random-64-char-hex-secret>`
+- `COOKIE_SECURE=true`
+- `TRUST_PROXY=1`
+- `CORS_ORIGINS=https://<your-vercel-frontend-domain>`
+- `STORAGE_PROVIDER=s3`
+- `STORAGE_S3_ENDPOINT=https://<project-ref>.storage.supabase.co/storage/v1/s3`
+- `STORAGE_S3_BUCKET=fieldsync-attachments`
+- `STORAGE_S3_REGION=<exact-region-from-supabase-dashboard>`
+- `STORAGE_S3_ACCESS_KEY=<s3-access-key-id>`
+- `STORAGE_S3_SECRET_KEY=<s3-secret-access-key>`
+- `ATTACHMENT_MAX_BYTES=10485760`
+- Release command: `node src/db/migrate.js` | Health check path: `/api/ready`
+
+#### 3. Vercel Frontend Deployment (`client/`)
+- Build `client/` cleanly and ensure same-origin `/api/*` rewrites/proxy or explicit HTTPS CORS rules keep `HttpOnly` cookies + `X-CSRF-Token` working and `/service-worker.js` served with `Cache-Control: no-cache, no-store, must-revalidate`. Do **not** add any Supabase client SDK to `client/`.
+
+#### 4. Opt-In Live Storage Smoke Verification (PowerShell, Temporary Env Vars)
+To verify real Supabase Storage compatibility before cutover **without modifying `server/.env` or `DATABASE_URL`**:
+```powershell
+cd "e:\Coding\Web Dev\Projects\FieldSync Project\server"
+$env:STORAGE_PROVIDER = "s3"
+$env:STORAGE_S3_ENDPOINT = "https://<project-ref>.storage.supabase.co/storage/v1/s3"
+$env:STORAGE_S3_BUCKET = "fieldsync-attachments"
+$env:STORAGE_S3_REGION = "<exact-region>"
+$env:STORAGE_S3_ACCESS_KEY = Read-Host -Prompt "STORAGE_S3_ACCESS_KEY" -AsSecureString | ForEach-Object { [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($_)) }
+$env:STORAGE_S3_SECRET_KEY = Read-Host -Prompt "STORAGE_S3_SECRET_KEY" -AsSecureString | ForEach-Object { [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($_)) }
+npm run test:s3:live
+Remove-Item Env:STORAGE_S3_ENDPOINT, Env:STORAGE_S3_BUCKET, Env:STORAGE_S3_REGION, Env:STORAGE_S3_ACCESS_KEY, Env:STORAGE_S3_SECRET_KEY, Env:STORAGE_PROVIDER -ErrorAction SilentlyContinue
+```
+
+#### 5. Switching Providers & Rollback Notes
+- **No Automatic File Migration:** Changing `STORAGE_PROVIDER` between `local` and `s3` only routes new uploads/downloads to the active backend; existing files stored under the previous provider are **not** automatically moved and existing `VERIFIED` attachments stored in the old backend will fail download lookup until copied or reconciled by a separate migration step.
+- **Code & Config Rollback:** Locally or on Render, revert `STORAGE_PROVIDER=local` (for local disk volumes) or redeploy the previous release commit/image; no database schema migration was changed by migrating `s3` transport to `@aws-sdk/client-s3`.

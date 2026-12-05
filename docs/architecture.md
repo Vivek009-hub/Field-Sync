@@ -217,7 +217,7 @@ FieldSync explicitly designs around these real-world constraints:
 
 ### Object Storage Shortlist & Decision Criteria (Deferred to Phase 7)
 Attachments will store metadata in PostgreSQL and binary blobs in object storage (never `BYTEA` in Postgres). Candidate options:
-1. **MinIO (Local Docker) + S3-compatible API (AWS S3 / Cloudflare R2)** — Ideal because one S3 SDK works identically in local Docker Compose and cloud deployment; supports pre-signed URLs and checksums.
+1. **MinIO (Local Docker) + S3-compatible API (Supabase Storage / AWS S3)** — Ideal because one `@aws-sdk/client-s3` adapter works identically across local S3 testing and cloud private object storage with explicit metadata checksums.
 2. **Local filesystem volume (dev only)** — Zero external dependency for early local testing, though not horizontally portable without abstraction.
 
 *Decision Criteria:* S3-compatible pre-signed upload support, zero/low cost for student demo deployment, Docker Compose reproducibility, and native SHA-256/ETag verification.
@@ -241,5 +241,5 @@ Attachments will store metadata in PostgreSQL and binary blobs in object storage
 2. **Field Worker Job Metadata Edits (Resolved in Phase 1):** Under least-privilege, `FIELD_WORKER` updates are restricted to `status` (`ASSIGNED -> IN_PROGRESS -> COMPLETED`) on assigned jobs; `priority`, `title`, `description`, `equipmentId`, `location`, and `dueDate` are restricted to `ADMIN` and `SUPERVISOR`.
 3. **Completed Job Reopening (Resolved in Phase 1):** Only `ADMIN` and `SUPERVISOR` may transition `COMPLETED -> IN_PROGRESS`; `FIELD_WORKER` requests are rejected (`403 REOPEN_REQUIRES_SUPERVISOR`).
 4. **Logout With Pending Offline Operations (Resolved in Phase 3):** Signing out when `PENDING_SYNC` operations exist displays an explicit warning and preserves queued pending operations safely inside the user's partitioned IndexedDB (`fieldsync_db_<userId>`) rather than discarding them; another user signing in opens a separate partitioned DB.
-5. **Object Storage Provider:** Select MinIO (local dev) + Cloudflare R2 / AWS S3 (demo deploy) vs. local disk adapter for Phase 7.
+5. **Object Storage Provider (Resolved):** Implemented pluggable `local` disk adapter (default for local dev/Docker) and S3-compatible adapter (`@aws-sdk/client-s3`, `forcePathStyle: true`) supporting Supabase Storage in production and optional MinIO locally.
 6. **PWA Service Worker Tooling (Resolved in Phase 3):** Implemented a lightweight custom `client/public/service-worker.js` caching only static app-shell assets and explicitly bypassing all `/api/` routes.

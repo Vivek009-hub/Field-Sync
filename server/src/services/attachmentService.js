@@ -486,15 +486,21 @@ export function createAttachmentService({
       });
 
       const head = await objectStorage.headObject(attachment.storageKey);
-      const objectMatches =
+      const sizeMatches =
         head.exists &&
-        head.sizeBytes === attachment.fileSize &&
-        (!head.checksumSha256 || head.checksumSha256.toLowerCase() === attachment.checksumSha256);
+        typeof head.sizeBytes === 'number' &&
+        head.sizeBytes === attachment.fileSize;
+      const headChecksumPresent = Boolean(head.checksumSha256);
+      const headChecksumVerified =
+        headChecksumPresent &&
+        head.checksumSha256.toLowerCase() === attachment.checksumSha256;
+      const objectMatches = sizeMatches && (!headChecksumPresent || headChecksumVerified);
 
       return {
         attachment,
         objectExists: head.exists,
         objectMatches,
+        headChecksumVerified,
         canFinalize: attachment.uploadStatus !== 'VERIFIED' && objectMatches,
       };
     },

@@ -12,6 +12,17 @@ const REDACTED_KEYS = new Set([
   'databaseurl',
   'database_url',
   'connectionstring',
+  'accesskey',
+  'access_key',
+  'accesskeyid',
+  'secretkey',
+  'secret_key',
+  'secretaccesskey',
+  'storage_s3_access_key',
+  'storage_s3_secret_key',
+  'aws_access_key_id',
+  'aws_secret_access_key',
+  'minio_root_password',
 ]);
 
 export function redactObject(value) {
