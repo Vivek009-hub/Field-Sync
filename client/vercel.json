@@ -2,7 +2,7 @@
     "rewrites": [
         {
             "source": "/api/:path*",
-            "destination": " https://fieldsync-api-43hx.onrender.com*"
+            "destination": "https://fieldsync-api-43hx.onrender.com/api/:path*"
         },
         {
             "source": "/(.*)",
