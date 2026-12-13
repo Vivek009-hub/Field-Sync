@@ -21,7 +21,7 @@ const syncEnvelopeSchema = z
       'UPDATE_CHECKLIST_ITEM',
       'ADD_NOTE',
     ]),
-    payload: z.record(z.any()),
+    payload: z.record(z.string(), z.any()),
     baseVersion: z.number().int().min(0),
     predecessorOperationId: z.string().uuid().nullable().optional().default(null),
     deviceId: z.string().trim().min(1).max(128),
