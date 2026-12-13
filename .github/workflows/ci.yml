@@ -1,4 +1,4 @@
-name: FieldSync CI
+﻿name: FieldSync CI
 
 on:
   push:
@@ -153,7 +153,7 @@ jobs:
       - name: Build frontend Docker image
         run: docker build -t fieldsync-web:ci ./client
 
-    deploy-gate:
+  deploy-gate:
     name: Release Readiness Gate
     needs:
       - server-tests
