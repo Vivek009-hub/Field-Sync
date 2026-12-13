@@ -5,7 +5,13 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+permissions:
+  contents: read
 
+concurrency:
+  group: fieldsync-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+  
 jobs:
   server-tests:
     name: Server Migrations & PostgreSQL Integration Suite
@@ -130,10 +136,78 @@ jobs:
         working-directory: client
         run: npm run test:e2e
 
-  deploy-gate:
-    name: Release Readiness Gate (No Auto-Deploy Without Environment Approval)
-    needs: [server-tests, client-tests-and-build, e2e-tests]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+  docker-build:
+    name: Docker Build Verification
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
     steps:
-      - run: echo "All CI checks passed; manual environment deployment may proceed cleanly."
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend Docker image
+        run: docker build -t fieldsync-api:ci ./server
+
+      - name: Build frontend Docker image
+        run: docker build -t fieldsync-web:ci ./client
+
+    deploy-gate:
+    name: Release Readiness Gate
+    needs:
+      - server-tests
+      - client-tests-and-build
+      - e2e-tests
+      - docker-build
+      - security-audit
+
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Verify all required jobs passed
+        env:
+          SERVER_RESULT: ${{ needs.server-tests.result }}
+          CLIENT_RESULT: ${{ needs.client-tests-and-build.result }}
+          E2E_RESULT: ${{ needs.e2e-tests.result }}
+          DOCKER_RESULT: ${{ needs.docker-build.result }}
+          SECURITY_RESULT: ${{ needs.security-audit.result }}
+        run: |
+          for result in "$SERVER_RESULT" "$CLIENT_RESULT" "$E2E_RESULT" "$DOCKER_RESULT" "$SECURITY_RESULT"; do
+            if [ "$result" != "success" ]; then
+              echo "Release blocked: a required CI job did not succeed."
+              exit 1
+            fi
+          done
+
+          echo "All required CI checks passed."
+
+
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+
+      - name: Install backend dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Audit backend dependencies
+        working-directory: server
+        run: npm audit --audit-level=high
+
+      - name: Install frontend dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Audit frontend dependencies
+        working-directory: client
+        run: npm audit --audit-level=high
