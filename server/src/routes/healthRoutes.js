@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { checkDatabaseReady } from '../db/pool.js';
+import { sanitizeErrorForLog } from '../utils/logger.js';
 
-export function createHealthRouter({ pool }) {
+export function createHealthRouter({ pool, logger = null }) {
   const router = Router();
 
   router.get('/health', (req, res) => {
@@ -12,7 +13,7 @@ export function createHealthRouter({ pool }) {
     });
   });
 
-  router.get('/ready', async (req, res, next) => {
+  router.get('/ready', async (req, res) => {
     try {
       await checkDatabaseReady(pool);
       res.status(200).json({
@@ -20,7 +21,14 @@ export function createHealthRouter({ pool }) {
         database: 'connected',
         timestamp: new Date().toISOString(),
       });
-    } catch {
+    } catch (err) {
+      res.locals.errorCode = 'DATABASE_UNAVAILABLE';
+      logger?.error('database_readiness_check_failed', {
+        requestId: req.requestId || 'req-unknown',
+        route: '/api/ready',
+        errorCode: 'DATABASE_UNAVAILABLE',
+        error: sanitizeErrorForLog(err),
+      });
       res.status(503).json({
         error: {
           code: 'DATABASE_UNAVAILABLE',

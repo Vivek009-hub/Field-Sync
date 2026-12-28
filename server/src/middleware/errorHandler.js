@@ -1,7 +1,9 @@
 import { AppError, NotFoundError } from '../utils/errors.js';
+import { sanitizeErrorForLog } from '../utils/logger.js';
 
 export function notFoundHandler(req, res, next) {
-  next(new NotFoundError(`Route not found: ${req.method} ${req.originalUrl}`, 'ROUTE_NOT_FOUND'));
+  const safePath = (req.originalUrl || req.url || '/').split('?')[0];
+  next(new NotFoundError(`Route not found: ${req.method} ${safePath}`, 'ROUTE_NOT_FOUND'));
 }
 
 export function createErrorHandler(logger) {
@@ -9,6 +11,7 @@ export function createErrorHandler(logger) {
     const requestId = req.requestId || 'req-unknown';
 
     if (err instanceof AppError) {
+      res.locals.errorCode = err.code;
       return res.status(err.statusCode).json({
         error: {
           code: err.code,
@@ -21,6 +24,7 @@ export function createErrorHandler(logger) {
     }
 
     if (err?.type === 'entity.too.large') {
+      res.locals.errorCode = 'PAYLOAD_TOO_LARGE';
       return res.status(413).json({
         error: {
           code: 'PAYLOAD_TOO_LARGE',
@@ -33,6 +37,7 @@ export function createErrorHandler(logger) {
     }
 
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+      res.locals.errorCode = 'INVALID_JSON';
       return res.status(400).json({
         error: {
           code: 'INVALID_JSON',
@@ -45,6 +50,7 @@ export function createErrorHandler(logger) {
     }
 
     if (err?.message === 'Origin not allowed by CORS') {
+      res.locals.errorCode = 'CORS_ORIGIN_DENIED';
       return res.status(403).json({
         error: {
           code: 'CORS_ORIGIN_DENIED',
@@ -56,11 +62,19 @@ export function createErrorHandler(logger) {
       });
     }
 
+    const safePath = (req.originalUrl || req.url || '/').split('?')[0];
+    const route = req.route?.path ? `${req.baseUrl || ''}${req.route.path}` : safePath;
+    res.locals.errorCode = 'INTERNAL_SERVER_ERROR';
+
     logger.error('unhandled_error', {
       requestId,
-      name: err?.name,
-      message: err?.message,
-      code: err?.code,
+      method: req.method,
+      route,
+      path: safePath,
+      statusCode: 500,
+      errorCode: 'INTERNAL_SERVER_ERROR',
+      userId: req.user?.id ?? null,
+      error: sanitizeErrorForLog(err),
     });
 
     return res.status(500).json({

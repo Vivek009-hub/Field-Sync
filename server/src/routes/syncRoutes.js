@@ -26,7 +26,7 @@ function formatZodIssues(error) {
   }));
 }
 
-export function createSyncRouter({ syncService, requireAuth }) {
+export function createSyncRouter({ syncService, requireAuth, logger = null }) {
   const router = Router();
   router.use(requireAuth);
 
@@ -38,7 +38,30 @@ export function createSyncRouter({ syncService, requireAuth }) {
       }
 
       const result = await syncService.pushBatch(req.user, parsed.data.operations);
-      res.locals.operationIds = result.results.map((r) => r.operationId);
+      const operationIds = result.results.map((r) => r.operationId);
+      res.locals.operationIds = operationIds;
+
+      const conflictOps = result.results.filter((r) => r.outcome === 'CONFLICT');
+      const rejectedOps = result.results.filter((r) => r.outcome === 'REJECTED_PERMANENT');
+      if (conflictOps.length > 0 || rejectedOps.length > 0) {
+        const errorCodes = [
+          ...new Set([
+            ...conflictOps.map((r) => r.conflictType).filter(Boolean),
+            ...rejectedOps.map((r) => r.code).filter(Boolean),
+          ]),
+        ];
+        logger?.warn('sync_batch_partial_failures', {
+          requestId: req.requestId || 'req-unknown',
+          route: `${req.baseUrl || '/api/sync'}${req.route?.path || ''}`,
+          userId: req.user?.id ?? null,
+          totalCount: result.results.length,
+          conflictCount: conflictOps.length,
+          rejectedCount: rejectedOps.length,
+          errorCodes,
+          operationIds,
+        });
+      }
+
       return res.status(200).json(result);
     } catch (err) {
       return next(err);

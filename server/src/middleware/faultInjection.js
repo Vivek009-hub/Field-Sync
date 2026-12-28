@@ -102,6 +102,7 @@ export function createFaultInjectionMiddleware({ config, controller = null }) {
 
     if (rule.mode === 'HTTP_503') {
       activeController.recordEvent('HTTP_503', req);
+      res.locals.errorCode = 'INJECTED_SERVICE_UNAVAILABLE';
       return res.status(503).json({
         error: {
           code: 'INJECTED_SERVICE_UNAVAILABLE',
@@ -116,6 +117,7 @@ export function createFaultInjectionMiddleware({ config, controller = null }) {
     if (rule.mode === 'HTTP_429') {
       const retryAfter = String(rule.retryAfterSec ?? 1);
       activeController.recordEvent('HTTP_429', req, { retryAfter });
+      res.locals.errorCode = 'INJECTED_RATE_LIMIT';
       res.setHeader('Retry-After', retryAfter);
       return res.status(429).json({
         error: {

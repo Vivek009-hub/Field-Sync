@@ -34,7 +34,12 @@ import { createSyncService } from './services/syncService.js';
 import { createObjectStorageAdapter } from './storage/objectStorageAdapter.js';
 import { createLogger } from './utils/logger.js';
 
-export function createApp({ pool, config, logger = createLogger({ silent: config.isTest }), overrides = {} }) {
+export function createApp({
+  pool,
+  config,
+  logger = createLogger({ level: config.logLevel }),
+  overrides = {},
+}) {
   const app = express();
   app.disable('x-powered-by');
   if (config.trustProxy > 0) {
@@ -107,13 +112,14 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
       fieldHistoryRepo,
       changeFeedRepo,
       objectStorage,
+      logger,
     });
 
   const requireAuth = createAuthMiddleware({ config, userRepo });
   const loginRateLimiter = overrides.loginRateLimiter ?? createLoginRateLimiter(config);
 
   app.use(requestIdMiddleware);
-  app.use(requestLoggerMiddleware(logger));
+  app.use(requestLoggerMiddleware(logger, { logHealthChecks: config.logHealthChecks }));
   app.use(helmet());
 
   const allowedOrigins = new Set(config.corsOrigins);
@@ -145,13 +151,13 @@ export function createApp({ pool, config, logger = createLogger({ silent: config
     app.use(createFaultInjectionMiddleware({ config, controller: overrides.faultController ?? null }));
   }
 
-  app.use('/api', createHealthRouter({ pool }));
+  app.use('/api', createHealthRouter({ pool, logger }));
   app.use(
     '/api/auth',
     createAuthRouter({ config, authService, requireAuth, loginRateLimiter })
   );
   app.use('/api/jobs', createJobsRouter({ jobService, requireAuth }));
-  app.use('/api/sync', createSyncRouter({ syncService, requireAuth }));
+  app.use('/api/sync', createSyncRouter({ syncService, requireAuth, logger }));
   app.use('/api/conflicts', createConflictsRouter({ conflictService, requireAuth }));
   app.use(
     '/api/attachments',
