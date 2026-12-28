@@ -2,9 +2,7 @@
 
 **Offline-first field operations platform for equipment inspection and maintenance jobs, engineered around durable local persistence, idempotent synchronization, version-based concurrency control, and explicit conflict resolution.**
 
-> **Current Status:** Phase 10 Complete — Full-stack offline-first PWA, containerized local stack (`Docker` / `Nginx` / `PostgreSQL 17`), `@aws-sdk/client-s3` Supabase Storage support, Vite/React frontend + Render/Neon/Supabase production topology, Vitest `5.1.2` / Zod `4.6.7` security remediation, and gated GitHub Actions CI/CD pipeline verified locally.
-
-[![FieldSync CI](https://github.com/Vivek009-hub/Field-Sync/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivek009-hub/Field-Sync/actions/workflows/ci.yml)
+> **Current Status:** Phase 9 Complete — Product UI & synchronization transparency polish delivered: mobile-first worker navigation & preserved inspection note drafts, Sync Center displaying exact persisted IndexedDB queue & attachment counts, Supervisor job dispatch/assignment & synced progress view with cross-device visibility disclaimer, Admin user/role management (`GET /api/auth/users`, `PATCH /api/auth/users/:id`), safe close/logout warnings, and keyboard/contrast accessibility. (Container/CI/CD deployment remains unstarted in the next phase.)
 
 ---
 
@@ -54,16 +52,16 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 
 ## Technology Stack
 
-| Layer | Stack | Notes / Rationale |
+| Layer | Planned Stack | Notes / Rationale |
 | :--- | :--- | :--- |
 | **Frontend** | React, JavaScript / JSX, Vite, Tailwind CSS, PWA | Plain JS/JSX (no TypeScript/TSX) to keep solo iteration fast and focused on sync reliability. |
-| **Client Persistence** | IndexedDB (`Dexie.js`), Service Worker | Durable local snapshots, operation queue, and attachment blobs; Service Worker caches app shell only. |
-| **Backend** | Node.js, Express.js, REST API | Pragmatic single-service API with repository/data-access isolation and Zod `4.6.7` validation. |
+| **Client Persistence** | IndexedDB (`Dexie.js` recommended), Service Worker | Durable local snapshots, operation queue, and attachment blobs; Service Worker caches app shell only. |
+| **Backend** | Node.js, Express.js, REST API | Pragmatic single-service API with repository/data-access isolation. |
 | **Authentication** | HttpOnly JWT cookie + CSRF token | Signed HS256 JWT in `HttpOnly` cookie + `X-CSRF-Token` double-submit/JWT-bound check (implemented in Phase 1). |
 | **Database** | PostgreSQL with SQL migrations (no Prisma) | Explicit SQL transactions for atomic idempotency, locking, and change-cursor guarantees. |
-| **File Storage** | Local disk / S3-compatible object storage (`@aws-sdk/client-s3`) | Metadata stored in PostgreSQL; binaries stored privately on local disk (dev/Docker) or Supabase Storage via S3 API (cloud). |
-| **Testing** | Vitest `5.1.2`, React Testing Library, Supertest, Playwright + fault simulation | Covers unit, API integration, security validation, and browser offline/failure E2E matrices. |
-| **Infrastructure** | Docker, Docker Compose, GitHub Actions, Vercel, Render, Neon | Reproducible local Compose stack, automated 6-job CI gate, and managed cloud deployment. |
+| **File Storage** | Object storage (provider TBD) | Metadata stored in PostgreSQL; binary files in object storage (shortlist in [docs/architecture.md](docs/architecture.md)). |
+| **Testing** | Vitest, React Testing Library, Supertest, Playwright + fault simulation | Covers unit, API integration, and browser offline/failure E2E matrices. |
+| **Infrastructure** | Docker, Docker Compose, GitHub Actions | Local reproducible Postgres/storage environment and CI checks (deferred to later phases). |
 
 ---
 
@@ -81,18 +79,7 @@ FieldSync is intentionally scoped to **one workflow: equipment inspection and ma
 | **Phase 7** | Reliable attachment upload queue, integrity checksums, object storage integration | **Completed** |
 | **Phase 8** | Failure simulation suite, chaos/fault-injection testing, reliability metric verification | **Completed** |
 | **Phase 9** | Product UI & synchronization transparency (Sync Center, Supervisor dispatch, Admin users, mobile/a11y polish) | **Completed** |
-| **Phase 10** | Deployment containers (Docker/Compose/Nginx), GitHub Actions CI (`deploy-gate` + `security-audit`), Vercel/Render/Neon/Supabase docs & dependency remediation | **Completed** |
-
----
-
-## CI/CD & Production Deployment
-
-[![FieldSync CI](https://github.com/Vivek009-hub/Field-Sync/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivek009-hub/Field-Sync/actions/workflows/ci.yml)
-
-- **CI/CD Pipeline ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs six gated jobs on PRs and pushes to `main`: `server-tests` (against isolated `postgres:17.4-alpine`), `client-tests-and-build` (Vitest + Vite bundle uploaded as `client-dist`), `docker-build` (`./server/Dockerfile` and `./client/Dockerfile`), `security-audit` (`npm audit --audit-level=high` across `server/` and `client/`), `e2e-tests` (Playwright Chromium against migrated/seeded ephemeral Postgres + `client-dist`), and `deploy-gate` (`Release Readiness Gate` requiring all upstream jobs to succeed).
-- **Production Architecture:** **Vercel** serves the Vite React PWA and proxies `/api/:path*` same-origin via [client/vercel.json](client/vercel.json) -> **Render** runs the Dockerized Node.js/Express API (`After CI Checks Pass` auto-deploy policy) -> **Neon PostgreSQL 17** hosts transactional schema migrations (`001`–`004`) -> **Supabase Storage** (`STORAGE_PROVIDER=s3`, `@aws-sdk/client-s3`) holds private attachment objects.
-- **Deployment Progress Through Phase 10:** Phases 0–10 core application, SQL migrations (`001`–`004`), Dockerfiles/Compose, GitHub Actions CI, Supabase S3 SDK migration, and Vitest `5.1.2` / Zod `4.6.7` security remediation are complete and verified locally. Live cloud smoke testing with production credentials and external platform dashboard verification remain operational steps documented in the CI/CD runbook.
-- **Full Guide:** See **[docs/CI-CD.md](docs/CI-CD.md)** for the full CI/CD architecture diagram, branching & squash-merge workflow, deployment safeguards (including independent Vercel trigger behavior), smoke test checklist, and rollback procedures.
+| **Phase 10** | Deployment containers (Docker/Compose/Nginx), GitHub Actions CI, operations runbook & live demo rehearsal | **Completed** |
 
 ---
 
@@ -149,7 +136,7 @@ Prerequisites verified locally: **Node.js `v22.14.0`**, **npm `11.4.2`**, **Post
 | **Playwright Real Chromium E2E** (Built Vite PWA + Express + PostgreSQL 17) | UI offline edit `[110–136 ms]`, restart recovery drain `752 ms`, `6` notes converged | `0` duplicates, `0` lost ops, `v1 -> v2` SW cache swap verified |
 
 ### Explicit Scope, Tested Guarantees & Limitations
-- **Tested Locally vs. Unverified Locally:** All unit (`26/26` client, `45/45` server including Zod v4 and mocked S3 adapter coverage), PostgreSQL 17 integration, reliability chaos, 6-spec Playwright Chromium E2E, `npm audit --audit-level=high` (`0` vulnerabilities), and `server`/`client` Docker image builds passed locally. Live Supabase S3 (`npm run test:s3:live`) and live remote Vercel/Render smoke execution are intentionally excluded from automated local test runs to avoid touching production credentials/data.
+- **Tested Locally vs. Unverified Locally:** All unit, PostgreSQL 17 integration, reliability chaos, and 6-spec Playwright Chromium E2E suites passed locally; **Docker image builds and `docker compose` runtime execution were NOT tested locally** because `docker` is absent in this environment. Cloud S3 runtime delivery (`STORAGE_PROVIDER=s3`) and live external provider deployment are similarly unexecuted until credentials/Docker are available.
 - **Browser Eviction & Closed-App Constraints:** Non-persistent storage (`Best-Effort`) may be evicted under disk pressure, private windows discard IndexedDB on exit, and PWA background sync does not execute once all browser windows are closed — users should confirm `0 Pending Changes` before clearing browser data.
 - **Deferred Attachment Features:** Chunked/resumable multi-part uploads and large videos remain deferred (`10 MB` bounded upload cap).
 
@@ -165,7 +152,6 @@ Prerequisites verified locally: **Node.js `v22.14.0`**, **npm `11.4.2`**, **Post
 | [docs/conflict-strategy.md](docs/conflict-strategy.md) | Field-history merges, conflict types, resolution API & audit rules |
 | [docs/reliability-scenarios.md](docs/reliability-scenarios.md) | 14-scenario fault matrix & DoD verification status |
 | [docs/api-conventions.md](docs/api-conventions.md) | REST endpoints catalog, request/response examples, error envelope |
-| [docs/CI-CD.md](docs/CI-CD.md) | CI/CD pipeline, branching policy, Vercel/Render/Neon/Supabase topology, safeguards & rollbacks |
 | [docs/deployment.md](docs/deployment.md) | Dockerfiles/Compose, explicit migrations, backup/restore, HTTPS, CSRF, logging runbook |
 | [docs/demo-script.md](docs/demo-script.md) | Step-by-step live two-device demo walkthrough |
 | [client/README.md](client/README.md) & [server/README.md](server/README.md) | Package-specific commands, storage, and security notes |
