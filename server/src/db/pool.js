@@ -1,14 +1,21 @@
 import pg from 'pg';
+import { sanitizeErrorForLog } from '../utils/logger.js';
 
 const { Pool } = pg;
 
-export function createPool(databaseUrl) {
-  return new Pool({
+export function createPool(databaseUrl, { logger = null } = {}) {
+  const pool = new Pool({
     connectionString: databaseUrl,
     max: 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,
   });
+
+  pool.on('error', (err) => {
+    logger?.error('database_pool_error', { error: sanitizeErrorForLog(err) });
+  });
+
+  return pool;
 }
 
 export async function withTransaction(pool, fn) {

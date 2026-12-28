@@ -63,6 +63,11 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val === 'true'),
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).optional(),
+  LOG_HEALTH_CHECKS: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((val) => val === 'true'),
 });
 
 export function loadConfig(overrides = {}) {
@@ -130,6 +135,8 @@ export function loadConfig(overrides = {}) {
     isProduction,
     isTest: data.NODE_ENV === 'test',
     trustProxy: data.TRUST_PROXY,
+    logLevel: data.LOG_LEVEL ?? (data.NODE_ENV === 'test' ? 'silent' : 'info'),
+    logHealthChecks: Boolean(data.LOG_HEALTH_CHECKS),
     enableFaultInjection: !isProduction && Boolean(data.ENABLE_FAULT_INJECTION),
     port: data.PORT,
     databaseUrl: normalizePostgresUrl(data.DATABASE_URL),

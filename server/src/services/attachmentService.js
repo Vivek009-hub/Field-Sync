@@ -2,6 +2,7 @@ import { withTransaction } from '../db/pool.js';
 import { buildStorageKey } from '../storage/objectStorageAdapter.js';
 import { hashCanonicalPayload } from '../utils/canonicalHash.js';
 import {
+  AppError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -12,6 +13,7 @@ import {
   sanitizeFileName,
   validateAttachmentBinary,
 } from '../utils/fileInspection.js';
+import { sanitizeErrorForLog } from '../utils/logger.js';
 
 export function createAttachmentService({
   pool,
@@ -24,7 +26,21 @@ export function createAttachmentService({
   fieldHistoryRepo,
   changeFeedRepo,
   objectStorage,
+  logger = null,
 }) {
+  async function invokeStorage(operation, fn, context = {}) {
+    try {
+      return await fn();
+    } catch (err) {
+      logger?.error('object_storage_operation_failed', {
+        operation,
+        storageProvider: objectStorage?.provider || 'unknown',
+        ...context,
+        error: sanitizeErrorForLog(err),
+      });
+      throw err;
+    }
+  }
   async function assertJobAccess(client, actor, jobId, { allowDeleted = false } = {}) {
     const job = allowDeleted
       ? await jobRepo.findByIdIncludingDeletedForUpdate(jobId, client)
@@ -245,9 +261,14 @@ export function createAttachmentService({
           maxBytes: config.attachmentMaxBytes,
         });
 
-        await objectStorage.putObject(attachment.storageKey, buffer, {
-          mimeType: attachment.mimeType,
-        });
+        await invokeStorage(
+          'putObject',
+          () =>
+            objectStorage.putObject(attachment.storageKey, buffer, {
+              mimeType: attachment.mimeType,
+            }),
+          { attachmentId: attachment.id, jobId: attachment.jobId }
+        );
 
         const updated = await attachmentRepo.updateUploadStatus(attachment.id, {
           uploadStatus: 'UPLOADING',
@@ -261,6 +282,14 @@ export function createAttachmentService({
           sizeBytes: verified.sizeBytes,
         };
       } catch (err) {
+        if (err instanceof AppError) {
+          logger?.warn('attachment_upload_rejected', {
+            attachmentId: attachment.id,
+            jobId: attachment.jobId,
+            errorCode: err.code,
+            error: sanitizeErrorForLog(err),
+          });
+        }
         await attachmentRepo.updateUploadStatus(attachment.id, {
           uploadStatus: 'UPLOAD_FAILED',
           failureReason: err?.message || 'Attachment binary upload failed.',
@@ -324,7 +353,11 @@ export function createAttachmentService({
           };
         }
 
-        const head = await objectStorage.headObject(attachment.storageKey);
+        const head = await invokeStorage(
+          'headObject',
+          () => objectStorage.headObject(attachment.storageKey),
+          { attachmentId: attachment.id, jobId: attachment.jobId }
+        );
         if (!head.exists) {
           await attachmentRepo.updateUploadStatus(
             attachment.id,
@@ -357,7 +390,11 @@ export function createAttachmentService({
         }
 
         // Re-inspect stored object content integrity before committing VERIFIED
-        const storedBuffer = await objectStorage.getObjectBuffer(attachment.storageKey);
+        const storedBuffer = await invokeStorage(
+          'getObjectBuffer',
+          () => objectStorage.getObjectBuffer(attachment.storageKey),
+          { attachmentId: attachment.id, jobId: attachment.jobId }
+        );
         validateAttachmentBinary({
           buffer: storedBuffer,
           expectedMimeType: attachment.mimeType,
@@ -529,7 +566,11 @@ export function createAttachmentService({
         await assertJobAccess(client, actor, attachment.jobId);
       });
 
-      const buffer = await objectStorage.getObjectBuffer(attachment.storageKey);
+      const buffer = await invokeStorage(
+        'getObjectBuffer',
+        () => objectStorage.getObjectBuffer(attachment.storageKey),
+        { attachmentId: attachment.id, jobId: attachment.jobId }
+      );
       return {
         attachment,
         buffer,
@@ -558,7 +599,7 @@ export function createAttachmentService({
         cleanedStaleRows += 1;
       }
 
-      const storedKeys = await objectStorage.listKeys();
+      const storedKeys = await invokeStorage('listKeys', () => objectStorage.listKeys());
       for (const key of storedKeys) {
         const dbRow = await attachmentRepo.findByStorageKey(key);
         if (!dbRow || dbRow.deletedAt !== null) {

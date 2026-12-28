@@ -77,8 +77,8 @@ export function createConflictsRouter({ conflictService, requireAuth }) {
         return next(new ValidationError('Invalid conflict resolution payload.', formatZodIssues(bodyParsed.error)));
       }
 
-      const result = await conflictService.resolveConflict(req.user, idParsed.data, bodyParsed.data);
       res.locals.operationIds = [bodyParsed.data.resolutionOperationId];
+      const result = await conflictService.resolveConflict(req.user, idParsed.data, bodyParsed.data);
       return res.status(200).json(result);
     } catch (err) {
       return next(err);

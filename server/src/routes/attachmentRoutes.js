@@ -49,8 +49,8 @@ export function createAttachmentsRouter({ attachmentService, requireAuth, maxByt
       if (!parsed.success) {
         return next(new ValidationError('Invalid attachment initiation payload.', formatZodIssues(parsed.error)));
       }
-      const result = await attachmentService.initiateUpload(req.user, parsed.data);
       res.locals.operationIds = [parsed.data.operationId];
+      const result = await attachmentService.initiateUpload(req.user, parsed.data);
       return res.status(200).json(result);
     } catch (err) {
       return next(err);
@@ -93,8 +93,8 @@ export function createAttachmentsRouter({ attachmentService, requireAuth, maxByt
       if (!parsed.success) {
         return next(new ValidationError('Invalid finalization payload.', formatZodIssues(parsed.error)));
       }
-      const result = await attachmentService.finalizeUpload(req.user, idParsed.data, parsed.data);
       res.locals.operationIds = [parsed.data.operationId];
+      const result = await attachmentService.finalizeUpload(req.user, idParsed.data, parsed.data);
       return res.status(200).json(result);
     } catch (err) {
       return next(err);

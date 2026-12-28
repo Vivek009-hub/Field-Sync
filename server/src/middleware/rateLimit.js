@@ -7,6 +7,7 @@ export function createLoginRateLimiter(config) {
     standardHeaders: true,
     legacyHeaders: false,
     handler: (req, res) => {
+      res.locals.errorCode = 'RATE_LIMITED';
       res.status(429).json({
         error: {
           code: 'RATE_LIMITED',
