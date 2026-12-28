@@ -15,7 +15,7 @@ const resolveConflictBodySchema = z
     expectedServerVersion: z.number().int().min(1),
     resolutionOperationId: z.string().uuid('resolutionOperationId must be a valid UUID'),
     resolutionAction: z.enum(['ACCEPT_SERVER', 'ACCEPT_INCOMING', 'MERGE_SELECTED', 'MANUAL_OVERRIDE']),
-    resolvedValues: z.record(z.any()).nullable().optional().default(null),
+    resolvedValues: z.record(z.string(), z.any()).nullable().optional().default(null),
   })
   .strict()
   .refine(
